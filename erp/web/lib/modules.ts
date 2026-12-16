@@ -3216,7 +3216,7 @@ export const MODULES:Module[] = [
   ]
  }
 ]
-MODULES.push(...INTEGRATED_MODULES)
+MODULES.push(...INTEGRATED_MODULES,{key:'production_bi',label:'BI de produção',scope:'execution',readScope:'execution',fields:[],columns:[],view:true,readonly:true})
 const purchaseModule=MODULES.find(m=>m.key==='purchase_items')!
 purchaseModule.fields.find(f=>f.key==='supplier_id')!.required=false
 Object.assign(purchaseModule.fields.find(f=>f.key==='status')!,{options:['rascunho'],default:'rascunho'})
@@ -3257,7 +3257,7 @@ export const GROUPS = [
    "work_orders",
    "fabrication_orders",
    "time_logs",
-   "production_progress", "project_delivery"
+   "production_progress", "project_delivery", "production_bi"
   ]
  },
  {

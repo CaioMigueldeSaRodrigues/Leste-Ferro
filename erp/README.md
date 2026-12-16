@@ -75,3 +75,6 @@ Configuração não deve conter chave privilegiada. A CI gera APK debug sem conf
 
 ## Fluxo modular integrado
 Consulte [contratos, eventos e homologação](docs/INTEGRACAO_MODULAR.md). Configure o perfil fiscal e use o recebimento XML, nunca uma entrada de compra avulsa.
+
+## BI de produção
+Consulte [BI de produção: indicadores, API e homologação](docs/BI_PRODUCAO.md). O painel integra OS, OF e apontamentos do Android/web.
