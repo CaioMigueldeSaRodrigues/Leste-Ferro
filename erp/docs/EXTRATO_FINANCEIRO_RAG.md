@@ -9,3 +9,6 @@ A base fica **em memória da sessão**, somente para administrador/diretor. Não
 - Ferraz financeiro: busca estruturada e lexical, síntese determinística com evidência das linhas. Nenhum LLM externo, nem embedding para este extrato. O assistente documental existente tem busca híbrida e LLM quando configurado. 
 ## Próxima implantação
 PostgreSQL local/self-hosted em SSD, migração de staging com identificadores estáveis e reconciliados, RLS, trilha e controle de duplicidade. Validação do contador antes de converter títulos em lançamentos reais. Associar notas XML e chaves de OS em fontes próprias; não inferir vínculos pelo nome ou pela descrição. 
+
+## Persistência opcional no servidor próprio (código preparado)
+A migração financeira de staging cria snapshots imutáveis, deduplicados por SHA-256 das linhas, isolados por empresa e restritos à diretoria via RLS. A aplicação autenticada pode salvar ou carregar explicitamente o snapshot no PostgreSQL próprio; o endpoint de consulta usa o JWT do usuário, o mesmo snapshot e registra fontes em ai_runs. A prévia privada não usa esses endpoints: permanece exclusivamente em memória. Banco, migração e endpoints ainda precisam ser homologados no servidor Leste Ferro.
