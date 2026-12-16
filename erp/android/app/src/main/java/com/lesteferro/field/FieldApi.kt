@@ -52,6 +52,24 @@ class FieldApi(private val context:Context){
         val a=JSONArray(call("/rest/v1/work_orders?select=id,code,title&tenant_id=eq."+s.tenant+"&status=in.(planejada,em_execucao,suspensa)&deleted_at=is.null&order=code&limit=1000",token=s.access))
         return (0 until a.length()).map{val j=a.getJSONObject(it);LocalOrder(j.getString("id"),s.tenant,s.uid,j.getString("code"),j.getString("title"))}
     }
+    suspend fun fieldOptions(s:Session):List<FieldOption>{
+        suspend fun rows(table:String,query:String):List<JSONObject>{
+            val a=JSONArray(call("/rest/v1/$table?tenant_id=eq."+s.tenant+"&"+query+"&limit=1000",token=s.access))
+            return (0 until a.length()).map{a.getJSONObject(it)}
+        }
+        val stages=rows("fabrication_orders","select=id,order_id,code,piece,process,unit,is_final_release&deleted_at=is.null&status=in.(fila,em_execucao)")
+            .map{j->FieldOption(j.getString("id"),s.tenant,s.uid,if(j.optBoolean("is_final_release"))"final" else "stage",j.getString("code")+" — "+j.getString("piece")+" / "+j.getString("process"),j.getString("order_id"),j.getString("unit"))}
+        val workers=rows("workers","select=id,name,code&deleted_at=is.null&active=eq.true").map{j->FieldOption(j.getString("id"),s.tenant,s.uid,"worker",j.getString("code")+" — "+j.getString("name"))}
+        val machines=rows("equipment","select=id,name,code&deleted_at=is.null&status=in.(disponivel,em_uso)").map{j->FieldOption(j.getString("id"),s.tenant,s.uid,"machine",j.getString("code")+" — "+j.getString("name"))}
+        val progress=rows("project_delivery","select=id,code,progress,due_on,forecast_on").map{j->FieldOption(j.getString("id"),s.tenant,s.uid,"progress",j.getString("code"),j.getString("id"),progress=if(j.isNull("progress"))null else j.getDouble("progress"),due=if(j.isNull("forecast_on"))null else j.getString("forecast_on"))}
+        return stages+workers+machines+progress
+    }
+    suspend fun sendTime(t:PendingTime,s:Session){
+        if(t.tenant!=s.tenant||t.owner!=s.uid)throw ApiError(403,"Apontamento pertence a outra sessão")
+        val payload=JSONObject().put("id",t.id).put("tenant_id",t.tenant).put("order_id",t.orderId).put("fabrication_id",t.fabricationId).put("worker_id",t.workerId)
+            .put("equipment_id",t.equipmentId?:JSONObject.NULL).put("worked_on",t.day).put("hours",t.hours).put("machine_hours",t.machineHours).put("processed_qty",t.quantity).put("final_kg",t.finalKg).put("rework_hours",t.reworkHours).put("notes",t.notes)
+        insertIdempotent("time_logs",payload,s)
+    }
     private suspend fun insertIdempotent(table:String,payload:JSONObject,s:Session){
         val id=payload.getString("id")
         try{call("/rest/v1/$table","POST",payload.toString().toRequestBody(json),s.access)}

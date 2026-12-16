@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 const db = await PGlite.create({extensions:{vector}})
 const migrationDir=new URL('../../supabase/migrations/',import.meta.url)
-const migration=readdirSync(migrationDir).find(n=>n.endsWith('_erp_core.sql'))
+const migrations=readdirSync(migrationDir).filter(n=>n.endsWith('.sql')).sort()
 const setup=`
 create role anon; create role authenticated;
 create schema auth; create table auth.users(id uuid primary key);
@@ -23,7 +23,7 @@ const tenant=randomUUID(), other=randomUUID(), admin=randomUUID(), outsider=rand
 let passed=0
 const check=(label,fn)=>fn().then(()=>{passed++;console.log('PASS',label)})
 try {
- await db.exec(setup);await db.exec(readFileSync(new URL(migration,migrationDir),'utf8'))
+ await db.exec(setup);for(const migration of migrations) await db.exec(readFileSync(new URL(migration,migrationDir),'utf8'))
  console.log('Schema applied')
  await sql('insert into auth.users values ($1),($2),($3)',[admin,outsider,operator])
  await sql("insert into tenants(id,name,slug) values ($1,'Teste A','teste-a'),($2,'Teste B','teste-b')",[tenant,other])
@@ -39,7 +39,7 @@ try {
  })
  const proposal=await scalar("insert into proposals(tenant_id,partner_id,code,title,scope,valid_until,lead_days,payment_terms,tax_rate,commission_rate,margin_rate) values ($1,$2,'ORC1','Teste','Fabricação',current_date+30,5,'A combinar',.1,.05,.2) returning id",[tenant,customer])
  await check('composição peso, perda, mão de obra e preço',async()=>{
-  await sql("insert into proposal_lines(tenant_id,proposal_id,kind,description,basis,quantity,length_m,kg_per_base,loss_rate,unit_cost) values ($1,$2,'material','Perfil','perfil_m',2,5,10,.1,2)",[tenant,proposal])
+  await sql("insert into proposal_lines(tenant_id,proposal_id,kind,description,basis,quantity,length_m,kg_per_base,loss_rate,unit_cost,material_id) values ($1,$2,'material','Perfil','perfil_m',2,5,10,.1,2,$3)",[tenant,proposal,material])
   await sql("insert into proposal_lines(tenant_id,proposal_id,kind,description,basis,quantity,unit_cost) values ($1,$2,'mao_de_obra','Solda','hora',10,30),($1,$2,'maquina','Máquina','hora',2,15),($1,$2,'extra','Frete','servico',1,100)",[tenant,proposal])
   const t=await one('select * from proposal_totals where id=$1',[proposal]);assert.equal(Number(t.estimated_cost),650);assert.equal(Number(t.net_kg),100);assert.equal(Number(t.proposed_price),1000);assert.equal(Number(t.actual_margin),.2)
  })
@@ -83,6 +83,45 @@ try {
   const metrics=await one('select * from order_metrics where id=$1',[order])
   assert.equal(Number(metrics.billed),500);assert.equal(Number(metrics.received),200);assert.equal(Number(metrics.actual_cost),160);assert.equal(metrics.realized_margin,null)
  })
+ await check('prospecção deduplicada e qualificação comercial',async()=>{
+  assert.equal(Number(await scalar('select generate_prospects($1)',[tenant])),1)
+  assert.equal(Number(await scalar('select generate_prospects($1)',[tenant])),0)
+  const lead=await scalar('select id from opportunities where tenant_id=$1',[tenant])
+  await reject("update opportunities set status='ganho' where id=$1",[lead])
+  const prop=await scalar("select qualify_lead($1,$2,'ORC-NOVO','Escopo validado',current_date+30,5,'A combinar',.1,.05,.2,true)",[tenant,lead])
+  assert.equal(await scalar('select opportunity_id from proposals where id=$1',[prop]),lead)
+  await reject("select qualify_lead($1,$2,'ORC-DUP','Escopo',current_date+30,5,'A combinar',.1,.05,.2,true)",[tenant,lead])
+ })
+ await check('compra automática, NF vinculada, estoque, reserva e contabilidade',async()=>{
+  const plan=await one('select * from material_plans where order_id=$1',[order])
+  assert.equal(Number(plan.planned_qty),110)
+  const po=await one('select * from purchase_items where plan_id=$1',[plan.id])
+  assert.equal(po.status,'rascunho');assert.equal(Number(po.quantity),110)
+  const supplier=await scalar("insert into partners(tenant_id,code,name,kind,tax_id) values($1,'F1','Fornecedor sintético','fornecedor','12345678000199') returning id",[tenant])
+  await reject("select post_stock($1,$2,'entrada_compra',10,20,current_date,'SEM-NF',null,$3)",[tenant,material,po.id])
+  await scalar("select authorize_purchase($1,$2,$3,20,current_date+5,true)",[tenant,po.id,supplier])
+  await reject("select post_stock($1,$2,'entrada_compra',10,20,current_date,'SEM-NF',null,$3)",[tenant,material,po.id])
+  await sql("insert into fiscal_profiles(tenant_id,tax_id) values($1,'98765432000199')",[tenant])
+  const key='1'.repeat(44),day=await scalar('select current_date::text'),xml='<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe'+key+'"><ide><nNF>1</nNF><dhEmi>'+day+'T12:00:00-04:00</dhEmi></ide><emit><CNPJ>12345678000199</CNPJ></emit><dest><CNPJ>98765432000199</CNPJ></dest><det nItem="1"><prod><cProd>P1</cProd><uCom>KG</uCom><qCom>10</qCom><vProd>200</vProd></prod></det><total><ICMSTot><vNF>220</vNF></ICMSTot></total></infNFe></NFe></nfeProc>'
+  const lines=[{item_number:1,purchase_id:po.id,fiscal_qty:10,base_qty:10,fiscal_code:'P1',fiscal_unit:'KG',fiscal_value:200}]
+  const params=[tenant,supplier,key,'1',day,day,220,xml,JSON.stringify(lines),JSON.stringify([{due_on:day,amount:100},{due_on:day,amount:120}])]
+  const cmd="select receive_purchase_invoice($1,$2,$3,$4,$5::date,$6::date,$7,$8,$9::jsonb,$10::jsonb,true)"
+  await reject(cmd,[...params.slice(0,9),JSON.stringify([{due_on:day,amount:219}])])
+  assert.equal(Number(await scalar('select count(*) from purchase_invoices')),0)
+  const inv=await scalar(cmd,params)
+  await reject(cmd,params)
+  assert.equal(Number(await scalar('select count(*) from purchase_invoices')),1)
+  assert.equal(Number(await scalar('select sum(amount) from financial_titles where purchase_invoice_id=$1',[inv])),220)
+  const availability=await one('select * from stock_availability where id=$1',[material])
+  assert.equal(Number(availability.balance),18);assert.equal(Number(availability.reserved_qty),10);assert.equal(Number(availability.available_qty),8)
+  await reject("select post_stock($1,$2,'ajuste_saida',9,20,current_date,'INV-ERR')",[tenant,material])
+  assert.equal(Number(await scalar("select sum(amount) from accounting_prepostings where reference=$1",[key])),220)
+  assert.equal(Number(await scalar("select progress from project_delivery where id=$1",[order])),.5)
+  await sql("select set_config('request.jwt.claim.sub',$1,false)",[outsider])
+  assert.equal(Number(await scalar('select count(*) from purchase_invoices')),0)
+  await reject(cmd,params)
+  await sql("select set_config('request.jwt.claim.sub',$1,false)",[admin])
+ })
  await check('RAG texto e classificação',async()=>{
   const d=await scalar("insert into documents(tenant_id,title,scope,category,source_ref) values($1,'Procedimento','finance','Interno','REF1') returning id",[tenant])
   await scalar('select index_document($1,$2,$3::jsonb)',[tenant,d,JSON.stringify([{body:'Procedimento de faturamento das medições aprovadas.'}])])
@@ -108,6 +147,9 @@ try {
  await check('auditoria, bloqueio de encerramento e RLS',async()=>{
   await reject('select close_order($1,$2,true)',[tenant,order])
   await sql("update fabrication_orders set status='concluida' where id=$1",[fo])
+  await reject('select close_order($1,$2,true)',[tenant,order])
+  const finish=await scalar("insert into time_logs(tenant_id,order_id,fabrication_id,worker_id,worked_on,hours,processed_qty,final_kg) values($1,$2,$3,$4,current_date,4,1,50) returning id",[tenant,order,fo,worker])
+  await scalar('select validate_time($1,$2,true)',[tenant,finish])
   await scalar('select close_order($1,$2,true)',[tenant,order])
   assert.equal(await scalar('select status from work_orders where id=$1',[order]),'concluida')
   assert.ok(Number(await scalar('select count(*) from audit_log'))>10)

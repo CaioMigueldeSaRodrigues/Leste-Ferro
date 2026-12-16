@@ -72,3 +72,6 @@ Configuração não deve conter chave privilegiada. A CI gera APK debug sem conf
 - `android/`: Kotlin/Compose/Room/WorkManager.
 - `docs/`: arquitetura, operações e homologação.
 - `compose.yaml`: serviço web (proxy/HTTPS externo), Supabase gerenciado separado.
+
+## Fluxo modular integrado
+Consulte [contratos, eventos e homologação](docs/INTEGRACAO_MODULAR.md). Configure o perfil fiscal e use o recebimento XML, nunca uma entrada de compra avulsa.

@@ -1,3 +1,4 @@
+import {INTEGRATED_MODULES} from './integration-modules'
 export type Field = {key:string;label:string;kind:string;required?:boolean;ref?:string;options?:string[];default?:string|boolean;readonly?:boolean;lockOnEdit?:boolean}
 export type Module={key:string;label:string;scope:string;readScope:string;fields:Field[];columns:string[];readonly?:boolean;append?:boolean;editOnly?:boolean;view?:boolean;sort?:string|null}
 export const MODULES:Module[] = [
@@ -3215,6 +3216,10 @@ export const MODULES:Module[] = [
   ]
  }
 ]
+MODULES.push(...INTEGRATED_MODULES)
+const purchaseModule=MODULES.find(m=>m.key==='purchase_items')!
+purchaseModule.fields.find(f=>f.key==='supplier_id')!.required=false
+Object.assign(purchaseModule.fields.find(f=>f.key==='status')!,{options:['rascunho'],default:'rascunho'})
 export const GROUPS = [
  {
   "label": "Cadastros",
@@ -3252,7 +3257,7 @@ export const GROUPS = [
    "work_orders",
    "fabrication_orders",
    "time_logs",
-   "production_progress"
+   "production_progress", "project_delivery"
   ]
  },
  {
@@ -3263,7 +3268,7 @@ export const GROUPS = [
    "purchase_items",
    "purchase_balances",
    "stock_movements",
-   "inventory_balance"
+   "inventory_balance", "stock_availability", "project_material_control", "purchase_invoices", "purchase_invoice_lines", "fiscal_profiles"
   ]
  },
  {
@@ -3297,7 +3302,7 @@ export const GROUPS = [
    "time_costs",
    "other_costs",
    "order_metrics",
-   "cash_projection"
+   "cash_projection", "project_cost_detail", "accounting_prepostings"
   ]
  },
  {

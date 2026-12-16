@@ -123,6 +123,7 @@ fun DiaryScreen(session:Session,onLogout:()->Unit){
             DropdownMenu(expanded=orderMenu,onDismissRequest={orderMenu=false}){orders.forEach{o->DropdownMenuItem(text={Text("${o.code} — ${o.title}")},onClick={order=o;orderMenu=false})}}
         }
         if(orders.isEmpty())Text("Sincronize as OS autorizadas antes de trabalhar offline.")
+        order?.let{ProductionPanel(session,it,dao)}
         OutlinedTextField(location,{location=it},label={Text("Local / frente de serviço")},modifier=Modifier.fillMaxWidth())
         OutlinedTextField(work,{work=it},label={Text("Serviço realizado")},modifier=Modifier.fillMaxWidth(),minLines=3)
         OutlinedTextField(incidents,{incidents=it},label={Text("Ocorrências e atrasos")},modifier=Modifier.fillMaxWidth(),minLines=2)
