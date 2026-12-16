@@ -14,7 +14,8 @@ export function parseDecimal(text:string):number|null{
  const n=Number(normalized);return Number.isFinite(n)?n:null
 }
 export function validatePolicy(p:CapitalPolicy):string|null{
- if(p.capitalAnnual!==null&&!valid(p.capitalAnnual,0,10))return 'Taxa anual de capital deve estar entre 0 e 1000%.'
+ // Até 100% ao mês (4095% ao ano): o giro líquido de uma operação enxuta pode passar de 1000% a.a.
+ if(p.capitalAnnual!==null&&!valid(p.capitalAnnual,0,Math.pow(2,12)-1))return 'Taxa de capital deve estar entre 0 e 100% ao mês.'
  if(p.growthAnnual!==null&&!valid(p.growthAnnual,0,10))return 'Meta anual de crescimento deve estar entre 0 e 1000%.'
  if(p.minimumMargin!==null&&!valid(p.minimumMargin,0,.99))return 'Margem mínima deve estar entre 0 e 99%.'
  if(p.cetLimitMonthly!==null&&!valid(p.cetLimitMonthly,0,1))return 'Teto de CET mensal deve estar entre 0 e 100%.'
@@ -85,12 +86,57 @@ export function capitalExposure(titles:Record<string,unknown>[],today:string,ann
  }
  return {ar:cents(ar),ap:cents(ap),overAR:cents(overAR),overAP:cents(overAP),arCost:annual===null?null:cents(arCost),apBenefit:annual===null?null:cents(apBenefit)}
 }
-export type CapitalRate={rate:number|null;source:'politica'|'crescimento'|'indisponivel';monthly:number|null}
-/** Decisão do proprietário: taxa de capital = crescimento observado do faturamento,
- * salvo taxa informada pela diretoria. Crescimento negativo ou fora de 0–1000% a.a. não vira taxa.
+export type CapitalRate={rate:number|null;source:'politica'|'giro'|'indisponivel';monthly:number|null}
+/** Decisão do proprietário: taxa de capital = rendimento do giro líquido (lucro líquido ÷ custo operacional, ao mês),
+ * salvo taxa informada pela diretoria. Giro negativo ou acima de 100% a.m. não vira taxa.
  * A taxa mensal equivalente é também o limite de juros de referência para empréstimos. */
 export function effectiveCapitalRate(policyAnnual:number|null,growthAnnual:number|null|undefined):CapitalRate{
  if(policyAnnual!==null&&valid(policyAnnual,0,10))return {rate:policyAnnual,source:'politica',monthly:monthlyFromAnnual(policyAnnual)}
- if(growthAnnual!=null&&valid(growthAnnual,0,10))return {rate:growthAnnual,source:'crescimento',monthly:monthlyFromAnnual(growthAnnual)}
+ if(growthAnnual!=null&&valid(growthAnnual,0,Math.pow(2,12)-1))return {rate:growthAnnual,source:'giro',monthly:monthlyFromAnnual(growthAnnual)}
  return {rate:null,source:'indisponivel',monthly:null}
 }
+
+// ---------- Parcelamento pelo giro líquido ----------
+// r = taxa mensal do giro: quanto R$ 1 rende por mês dentro da operação.
+
+/** Valor presente de n parcelas mensais iguais (1ª em firstMonth meses), descontadas a r. */
+export function presentValue(installment:number,n:number,r:number,firstMonth=1){
+ let pv=0;for(let k=0;k<n;k++)pv+=installment/Math.pow(1+r,firstMonth+k);return pv
+}
+export type SaleRow={n:number;installment:number;received:number;presentValue:number;timeLoss:number;profit:number;margin:number;profitable:boolean}
+/** Venda parcelada: o tempo dilui o valor recebido, porque o dinheiro poderia girar a r.
+ * minMargin: margem mínima exigida sobre o valor presente (0 = só não ter prejuízo). */
+export function installmentSale(input:{price:number;cost:number;interestMonthly?:number;firstMonth?:number;minMargin?:number;maxN?:number},r:number):{rows:SaleRow[];maxProfitable:number}|{error:string}{
+ const {price,cost}=input,i=input.interestMonthly??0,first=input.firstMonth??1,min=input.minMargin??0,maxN=input.maxN??24
+ if(!valid(price,0.01,1e12)||!valid(cost,0,1e12)||!valid(r,0,1)||!valid(i,0,1)||!valid(first,0,12)||!valid(min,0,.99))return {error:'Informe preço, custo e taxas válidos.'}
+ const rows:SaleRow[]=[];let maxProfitable=0
+ for(let n=1;n<=maxN;n++){
+  // Com juros ao cliente, parcela pela tabela Price; sem juros, preço dividido.
+  const inst=i>0?price*i/(1-Math.pow(1+i,-n)):price/n
+  const pv=presentValue(inst,n,r,first),profit=pv-cost,margin=pv>0?profit/pv:0
+  const profitable=profit>0&&margin>=min
+  if(profitable)maxProfitable=n
+  rows.push({n,installment:cents(inst),received:cents(inst*n),presentValue:cents(pv),timeLoss:cents(inst*n-pv),profit:cents(profit),margin,profitable})
+ }
+ // Lucratividade cai com n; o limite é o último n lucrativo antes do primeiro prejuízo.
+ const firstBad=rows.findIndex(x=>!x.profitable);if(firstBad>=0)maxProfitable=firstBad
+ return {rows,maxProfitable}
+}
+/** Taxa mensal implícita de um parcelamento (TIR) frente ao preço à vista; null se não houver acréscimo. */
+export function impliedMonthlyRate(cashPrice:number,installment:number,n:number,firstMonth=1){
+ if(installment*n<=cashPrice+1e-9)return 0
+ let lo=0,hi=1;for(let k=0;k<100;k++){const mid=(lo+hi)/2;if(presentValue(installment,n,mid,firstMonth)>cashPrice)lo=mid;else hi=mid}
+ return (lo+hi)/2
+}
+/** Compra parcelada: o dinheiro que fica no caixa gira a r. Vantagem = à vista − valor presente das parcelas.
+ * paybackInstallment: parcela em que o bem, rendendo como o giro, já gerou o total pago (null se não ocorre até n). */
+export function installmentPurchase(input:{cashPrice:number;installment:number;n:number;firstMonth?:number},r:number){
+ const {cashPrice,installment,n}=input,first=input.firstMonth??1
+ if(!valid(cashPrice,0.01,1e12)||!valid(installment,0.01,1e12)||!Number.isInteger(n)||n<1||n>120||!valid(r,0,1))return {error:'Informe preço à vista, parcela, número de parcelas e taxa válidos.'}
+ const total=installment*n,pv=presentValue(installment,n,r,first),implied=impliedMonthlyRate(cashPrice,installment,n,first)
+ let payback:number|null=null
+ if(r>0){const k=Math.ceil(Math.log1p(total/cashPrice)/Math.log1p(r)-1e-9);payback=k<=n+first-1?Math.max(1,k-first+1):null}
+ return {total:cents(total),presentValue:cents(pv),advantage:cents(cashPrice-pv),impliedRate:implied,worthIt:cashPrice-pv>=0,paybackMonth:r>0?Math.ceil(Math.log1p(total/cashPrice)/Math.log1p(r)-1e-9):null,paybackInstallment:payback}
+}
+/** Teto de juros para empréstimo: acima do giro líquido mensal, o crédito custa mais do que o dinheiro rende na operação. */
+export function loanVerdict(loanMonthly:number,r:number){return {limit:r,acceptable:loanMonthly<=r,spread:r-loanMonthly}}

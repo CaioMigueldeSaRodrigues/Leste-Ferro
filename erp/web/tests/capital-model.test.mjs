@@ -35,7 +35,7 @@ test('annual/monthly compound conversions, invalid settings and no rate guessed'
  assert.ok(m.validatePolicy({...policy,minimumMargin:1}));assert.equal(m.simulateCapital(scenario,{capitalAnnual:null,growthAnnual:null,minimumMargin:null,cetLimitMonthly:null}).minPrice,null)
 })
 test('capital rate defaults to observed growth; directors policy overrides; negative growth is not a rate',()=>{
- const g=m.effectiveCapitalRate(null,.24);assert.equal(g.source,'crescimento');assert.equal(g.rate,.24);assert.ok(Math.abs(m.annualFromMonthly(g.monthly)-.24)<1e-10)
+ const g=m.effectiveCapitalRate(null,.24);assert.equal(g.source,'giro');assert.equal(g.rate,.24);assert.ok(Math.abs(m.annualFromMonthly(g.monthly)-.24)<1e-10)
  const p=m.effectiveCapitalRate(.18,.24);assert.equal(p.source,'politica');assert.equal(p.rate,.18)
  assert.equal(m.effectiveCapitalRate(null,-.05).source,'indisponivel');assert.equal(m.effectiveCapitalRate(null,null).rate,null)
  // Growth-based rate drives the operation: own capital cost on production cost and the loan ceiling.
@@ -45,4 +45,34 @@ test('operating cost joins production cost: raises total cost, cash need and min
  const base=m.simulateCapital(scenario,policy),op=m.simulateCapital({...scenario,operatingCost:6000},policy)
  assert.equal(op.adjustedCost,base.adjustedCost+6000);assert.equal(op.peak,base.peak+6000);assert.ok(op.minPrice>base.minPrice);assert.ok(op.ownCapitalCost>base.ownCapitalCost)
  assert.ok(m.simulateCapital({...scenario,operatingCost:-1},policy).error)
+})
+test('installment sale: time dilutes value at the turnover rate; max profitable installments',()=>{
+ // Preço 1000, custo 850, giro 5% a.m., parcelas sem juros a partir de 30 dias.
+ const r=m.installmentSale({price:1000,cost:850,maxN:12},.05)
+ const pv=n=>{let v=0;for(let k=1;k<=n;k++)v+=1000/n/Math.pow(1.05,k);return v}
+ assert.ok(Math.abs(r.rows[0].presentValue-1000/1.05)<.01);assert.ok(Math.abs(r.rows[2].presentValue-pv(3))<.01)
+ assert.ok(r.rows.every((x,i)=>i===0||x.presentValue<r.rows[i-1].presentValue))
+ const last=r.rows.filter(x=>pv(x.n)>850).at(-1).n;assert.equal(r.maxProfitable,last);assert.ok(last>1&&last<12)
+ // Margem mínima reduz o limite; juros ao cliente acima do giro tornam o parcelamento mais lucrativo.
+ assert.ok(m.installmentSale({price:1000,cost:850,minMargin:.1,maxN:12},.05).maxProfitable<last)
+ assert.equal(m.installmentSale({price:1000,cost:850,interestMonthly:.06,maxN:12},.05).maxProfitable,12)
+ assert.equal(m.installmentSale({price:1000,cost:1100,maxN:6},.05).maxProfitable,0)
+ assert.ok(m.installmentSale({price:0,cost:1},.05).error)
+})
+test('installment purchase: cash kept turning earns the turnover rate; implied rate and payback',()=>{
+ // Máquina 10.000 à vista ou 3x 3.500 (total 10.500). Giro 20% a.m.
+ const b=m.installmentPurchase({cashPrice:10000,installment:3500,n:3},.2)
+ const pv=3500/1.2+3500/1.44+3500/1.728
+ assert.equal(b.total,10500);assert.ok(Math.abs(b.presentValue-pv)<.01);assert.ok(b.worthIt);assert.ok(Math.abs(b.advantage-(10000-pv))<.01)
+ assert.ok(Math.abs(m.presentValue(3500,3,b.impliedRate)-10000)<.01);assert.ok(b.impliedRate>0&&b.impliedRate<.2)
+ // Rendendo 20% a.m., 10.000 geram 10.500 em ln(2,05)/ln(1,2) ≈ 3,94 → 4 meses: depois da 3ª parcela.
+ assert.equal(b.paybackMonth,4);assert.equal(b.paybackInstallment,null)
+ const fast=m.installmentPurchase({cashPrice:10000,installment:1000,n:12},.25);assert.equal(fast.paybackMonth,4);assert.equal(fast.paybackInstallment,4)
+ // Giro baixo: parcelamento com juros acima do giro não compensa.
+ assert.equal(m.installmentPurchase({cashPrice:10000,installment:3500,n:3},.01).worthIt,false)
+ assert.equal(m.impliedMonthlyRate(900,300,3),0)
+})
+test('loan ceiling equals the monthly turnover rate',()=>{
+ assert.equal(m.loanVerdict(.03,.05).acceptable,true);assert.equal(m.loanVerdict(.06,.05).acceptable,false);assert.equal(m.loanVerdict(.05,.05).acceptable,true)
+ assert.ok(!m.validatePolicy({...policy,capitalAnnual:Math.pow(1.25,12)-1}));assert.ok(m.validatePolicy({...policy,capitalAnnual:5000}))
 })
