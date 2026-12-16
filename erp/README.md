@@ -78,3 +78,6 @@ Consulte [contratos, eventos e homologação](docs/INTEGRACAO_MODULAR.md). Confi
 
 ## BI de produção
 Consulte [BI de produção: indicadores, API e homologação](docs/BI_PRODUCAO.md). O painel integra OS, OF e apontamentos do Android/web.
+
+## Custo de capital
+Consulte [custo de capital pela taxa de crescimento](docs/CUSTO_CAPITAL.md): ganho na compra a prazo, perda por descasamento de prazos, juros e prazo máximos de empréstimo.

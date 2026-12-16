@@ -3217,6 +3217,7 @@ export const MODULES:Module[] = [
  }
 ]
 MODULES.push(...INTEGRATED_MODULES,{key:'production_bi',label:'BI de produção',scope:'execution',readScope:'execution',fields:[],columns:[],view:true,readonly:true})
+MODULES.push({key:'capital_cost',label:'Custo de capital',scope:'finance',readScope:'finance',fields:[],columns:[],view:true,readonly:true})
 const purchaseModule=MODULES.find(m=>m.key==='purchase_items')!
 purchaseModule.fields.find(f=>f.key==='supplier_id')!.required=false
 Object.assign(purchaseModule.fields.find(f=>f.key==='status')!,{options:['rascunho'],default:'rascunho'})
@@ -3295,7 +3296,7 @@ export const GROUPS = [
   "modules": [
    "measurements",
    "financial_titles",
-   "finance_balances",
+   "finance_balances", "capital_cost",
    "settlements",
    "order_changes",
    "cost_rates",
