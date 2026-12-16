@@ -77,3 +77,7 @@ A marca tipográfica LF usada nesta versão é uma **proposta visual provisória
 ## Privacidade
 
 O formulário usa validação nativa do navegador e gera um link `wa.me`. Nenhum dado é persistido neste site. O compartilhamento ocorre quando o usuário inicia o contato no WhatsApp, sujeito às políticas dessa plataforma.
+
+## ERP industrial
+O aplicativo de gestão é separado do site estático: [erp/README.md](erp/README.md).
+Use um ambiente de homologação e subdomínio exclusivo. O código institucional da raiz permanece independente.
