@@ -4,7 +4,8 @@ Módulo único nas áreas de Visão Executiva, Orçamentos, Suprimentos e Financ
 
 ## Política por empresa
 
-- Taxa anual efetiva de capital: parâmetro de diretoria, não inferido de receita; não declarar WACC sem composição de capital e custos de dívida/patrimônio. Em uma futura etapa calcular WACC com dados verificados.
+- Taxa de capital (decisão do proprietário): **taxa de crescimento observada do faturamento**, aplicada sobre o custo de produção em compras a prazo, vendas a prazo (orçamentos/OS) e títulos a pagar/receber. Se a diretoria informar uma taxa anual em `capital_settings.capital_annual_rate`, ela substitui o crescimento. Crescimento negativo ou sem base comparável não vira taxa: o indicador fica indisponível até a diretoria informar uma. RPC `get_capital_rate` devolve taxa, origem (`politica`, `crescimento`, `indisponivel`) e equivalente mensal; `get_capital_reference` usa a mesma regra nas colunas contextuais.
+- Limite de juros para empréstimo: o menor entre a taxa mensal de crescimento (acima dela o crédito custa mais do que a empresa cresce), o teto de CET da política e o teto econômico de cada operação.
 - Crescimento observado: evolução geométrica mensal de dois blocos de N meses-calendário completos de receitas com referência fiscal e emissão. Anualização composta; não comprova completude do histórico nem retorno de investimento. Não substitui a meta anual.
 - Meta de crescimento: aproximação gerencial para provisionar reinvestimento, configurável e distinta da taxa de capital. Reserva = custo industrial ajustado × ((1 + meta anual)^(dias do ciclo/365) − 1). Deve ser validada com o orçamento de expansão da empresa.
 - Margem mínima sobre venda líquida e teto opcional de CET mensal. Na falta de parâmetros, limites indisponíveis. Sem taxa presumida em produção.

@@ -199,37 +199,26 @@ try {
   await reject("select get_production_bi($1,current_date,current_date-1)",[tenant])
   await reject("select get_production_bi($1,current_date-366,current_date)",[tenant])
  })
- await check('custo de capital: crescimento, ganho a prazo, descasamento, juros e prazo de empréstimo',async()=>{
-  const asOf='2026-07-01'
-  // Receita anterior (2025-10) 1000, receita recente (2026-04) 2000 com 90 dias, compra recente (2026-06-15) 900 com 30 dias.
-  await sql("insert into financial_titles(tenant_id,partner_id,kind,reference,category,competence_on,issued_on,due_on,amount) values($1,$2,'receita','CC-R0','Serviço','2025-10-01','2025-10-01','2025-10-31',1000),($1,$2,'receita','CC-R1','Serviço','2026-04-01','2026-04-01','2026-06-30',2000),($1,$2,'despesa','CC-D1','Aço','2026-06-15','2026-06-15','2026-07-15',900)",[tenant,customer])
-  const c=await scalar('select get_capital_cost($1,$2)',[tenant,asOf])
-  const g=Math.pow(2,1/6)-1
-  const near=(a,b,tol=0.011)=>assert.ok(Math.abs(Number(a)-b)<=tol,`${a} ≠ ${b}`)
-  assert.equal(c.growth.source,'automatica');near(c.growth.monthly_rate,g,1e-6);assert.equal(Number(c.growth.revenue_recent),2000);assert.equal(Number(c.growth.revenue_previous),1000)
-  assert.equal(Number(c.terms.pmr_days),90);assert.equal(Number(c.terms.pmp_days),30);assert.equal(Number(c.terms.gap_days),60)
-  near(c.purchase_gain.period_gain,900*g)
-  near(c.purchase_gain.breakeven_discount,1-1/(1+g),1e-5)
-  const window=181,tied=900/window*60
-  assert.equal(c.mismatch.active,true);near(c.mismatch.tied_capital,tied)
-  near(c.mismatch.capital_loss_month,tied*g,0.02);near(c.mismatch.capital_loss_year,tied*(Math.pow(1+g,12)-1),0.05)
-  near(c.mismatch.max_interest,tied*(Math.pow(1+g,2)-1),0.02);assert.equal(c.mismatch.max_loan_days,60);near(c.mismatch.max_loan_monthly_rate,g,1e-6)
-  assert.match(c.advice,/abaixo de/)
-  // Taxa manual e proposta de empréstimo acima do crescimento.
-  await sql('insert into capital_settings(tenant_id,manual_monthly_rate,loan_monthly_rate) values($1,.02,.03)',[tenant])
-  const m=await scalar('select get_capital_cost($1,$2)',[tenant,asOf])
-  assert.equal(m.growth.source,'manual');assert.equal(Number(m.growth.monthly_rate),.02)
-  near(m.mismatch.loan_interest,tied*(Math.pow(1.03,2)-1),0.02);assert.ok(Number(m.mismatch.loan_advantage)<0);assert.match(m.advice,/não compensa/)
-  await sql('update capital_settings set loan_monthly_rate=.01 where tenant_id=$1',[tenant])
-  const ok=await scalar('select get_capital_cost($1,$2)',[tenant,asOf]);assert.ok(Number(ok.mismatch.loan_advantage)>0);assert.match(ok.advice,/compensa:/)
-  await reject('update capital_settings set manual_monthly_rate=2 where tenant_id=$1',[tenant])
-  // Sem permissão financeira ou de outra empresa: bloqueado.
+ await check('custo de capital pela taxa de crescimento, política da diretoria e permissões',async()=>{
+  // Faturamento fiscal: 1000 há 8 meses e 2000 há 2 meses (meses completos) => crescimento anual (2^(1/6))^12-1 = 300%.
+  await sql("insert into financial_titles(tenant_id,partner_id,kind,reference,category,competence_on,issued_on,due_on,amount,fiscal_reference) values($1,$2,'receita','CC-R0','Serviço',(date_trunc('month',current_date)-interval '8 months')::date,(date_trunc('month',current_date)-interval '8 months')::date,(date_trunc('month',current_date)-interval '7 months')::date,1000,'NF-CC-0'),($1,$2,'receita','CC-R1','Serviço',(date_trunc('month',current_date)-interval '2 months')::date,(date_trunc('month',current_date)-interval '2 months')::date,(date_trunc('month',current_date)-interval '1 month')::date,2000,'NF-CC-1')",[tenant,customer])
+  const near=(a,b,tol=1e-6)=>assert.ok(Math.abs(Number(a)-b)<=tol,`${a} ≠ ${b}`)
+  const g=await scalar('select get_capital_rate($1)',[tenant])
+  assert.equal(g.source,'crescimento');near(g.annual_rate,3);near(g.monthly_rate,Math.pow(2,1/6)-1)
+  near(await scalar('select get_capital_reference($1)',[tenant]),3)
+  const ctx=await scalar('select get_capital_context($1)',[tenant]);near(ctx.growth_annual,g.growth_annual)
+  // Taxa da diretoria substitui o crescimento; vazia volta a usar o crescimento.
+  await sql('insert into capital_settings(tenant_id,capital_annual_rate) values($1,.18) on conflict(tenant_id) do update set capital_annual_rate=.18',[tenant])
+  const p=await scalar('select get_capital_rate($1)',[tenant]);assert.equal(p.source,'politica');near(p.annual_rate,.18);near(p.growth_annual,3)
+  await sql('update capital_settings set capital_annual_rate=null where tenant_id=$1',[tenant])
+  near(await scalar('select get_capital_reference($1)',[tenant]),3)
+  // Função legada e helper interno não são acessíveis; operador e outra empresa bloqueados.
+  await reject('select get_capital_cost($1,current_date)',[tenant])
+  await reject('select private.capital_growth_annual($1,current_date)',[tenant])
   await sql("select set_config('request.jwt.claim.sub',$1,false)",[operator])
-  await reject('select get_capital_cost($1,$2)',[tenant,asOf])
-  await reject('insert into capital_settings(tenant_id,manual_monthly_rate) values($1,.5)',[tenant])
-  assert.equal((await sql('select * from capital_settings')).rows.length,0)
+  await reject('select get_capital_rate($1)',[tenant])
   await sql("select set_config('request.jwt.claim.sub',$1,false)",[outsider])
-  await reject('select get_capital_cost($1,$2)',[tenant,asOf])
+  await reject('select get_capital_rate($1)',[tenant]);await reject('select get_capital_reference($1)',[tenant])
   await sql("select set_config('request.jwt.claim.sub',$1,false)",[admin])
  })
  console.log(`PASS ${passed} grupos de testes do banco`)

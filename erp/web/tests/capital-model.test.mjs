@@ -34,3 +34,10 @@ test('annual/monthly compound conversions, invalid settings and no rate guessed'
  assert.equal(m.parseDecimal('1.250,50'),1250.5);assert.equal(m.parseDecimal('abc'),null)
  assert.ok(m.validatePolicy({...policy,minimumMargin:1}));assert.equal(m.simulateCapital(scenario,{capitalAnnual:null,growthAnnual:null,minimumMargin:null,cetLimitMonthly:null}).minPrice,null)
 })
+test('capital rate defaults to observed growth; directors policy overrides; negative growth is not a rate',()=>{
+ const g=m.effectiveCapitalRate(null,.24);assert.equal(g.source,'crescimento');assert.equal(g.rate,.24);assert.ok(Math.abs(m.annualFromMonthly(g.monthly)-.24)<1e-10)
+ const p=m.effectiveCapitalRate(.18,.24);assert.equal(p.source,'politica');assert.equal(p.rate,.18)
+ assert.equal(m.effectiveCapitalRate(null,-.05).source,'indisponivel');assert.equal(m.effectiveCapitalRate(null,null).rate,null)
+ // Growth-based rate drives the operation: own capital cost on production cost and the loan ceiling.
+ const r=m.simulateCapital(scenario,{...policy,capitalAnnual:g.rate});assert.ok(r.ownCapitalCost>0);assert.ok(r.allowedCet>0)
+})

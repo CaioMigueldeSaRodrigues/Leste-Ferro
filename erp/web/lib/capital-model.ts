@@ -84,3 +84,12 @@ export function capitalExposure(titles:Record<string,unknown>[],today:string,ann
  }
  return {ar:cents(ar),ap:cents(ap),overAR:cents(overAR),overAP:cents(overAP),arCost:annual===null?null:cents(arCost),apBenefit:annual===null?null:cents(apBenefit)}
 }
+export type CapitalRate={rate:number|null;source:'politica'|'crescimento'|'indisponivel';monthly:number|null}
+/** Decisão do proprietário: taxa de capital = crescimento observado do faturamento,
+ * salvo taxa informada pela diretoria. Crescimento negativo ou fora de 0–1000% a.a. não vira taxa.
+ * A taxa mensal equivalente é também o limite de juros de referência para empréstimos. */
+export function effectiveCapitalRate(policyAnnual:number|null,growthAnnual:number|null|undefined):CapitalRate{
+ if(policyAnnual!==null&&valid(policyAnnual,0,10))return {rate:policyAnnual,source:'politica',monthly:monthlyFromAnnual(policyAnnual)}
+ if(growthAnnual!=null&&valid(growthAnnual,0,10))return {rate:growthAnnual,source:'crescimento',monthly:monthlyFromAnnual(growthAnnual)}
+ return {rate:null,source:'indisponivel',monthly:null}
+}
