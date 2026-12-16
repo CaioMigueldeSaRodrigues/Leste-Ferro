@@ -1,131 +1,76 @@
 'use client'
-import {useCallback,useEffect,useState,type FormEvent,type ReactNode} from 'react'
+import {useCallback,useEffect,useMemo,useState} from 'react'
 import type {SupabaseClient} from '@supabase/supabase-js'
-import {AlertTriangle,Banknote,CalendarClock,Clock3,Landmark,PiggyBank,RefreshCw,Scale,TrendingDown,TrendingUp,Wallet} from 'lucide-react'
-import {capitalCostSchema,capitalSettingsSchema,growthGain,parsePercent,todayManaus,type CapitalCost} from '@/lib/capital-cost'
+import {AlertTriangle,ArrowDownLeft,ArrowUpRight,Calculator,CalendarClock,ChevronRight,Landmark,RefreshCw,Scale,TrendingUp,Wallet} from 'lucide-react'
 import {can} from '@/lib/modules'
+import {loadExecutive,type ExecutiveData} from '@/lib/executive-data'
+import {latestProposals,shiftDay,type ExecRow} from '@/lib/executive-metrics'
+import {capitalExposure,monthlyFromAnnual,parseDecimal,simulateCapital,validatePolicy,type CapitalPolicy,type Scenario} from '@/lib/capital-model'
+import {emptyPolicy,loadCapitalContext,type CapitalContext} from '@/lib/capital-context'
+import {todayManaus} from '@/lib/capital-cost'
 
-const brl=(v:number|null)=>v===null?'—':v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
-const pct=(v:number|null,dec=2)=>v===null?'—':(v*100).toLocaleString('pt-BR',{minimumFractionDigits:dec,maximumFractionDigits:dec})+'%'
-const days=(v:number|null)=>v===null?'—':v.toLocaleString('pt-BR',{maximumFractionDigits:1})+' dias'
-const date=(v:string)=>v.slice(0,10).split('-').reverse().join('/')
-const err=(e:unknown)=>e&&typeof e==='object'&&'message'in e?String(e.message):String(e)
-const pctInput=(v:number|null)=>v===null?'':(v*100).toLocaleString('pt-BR',{maximumFractionDigits:4})
-type Icon=typeof Wallet
-
-function Metric({label,value,sub,icon:I,warn=false}:{label:string,value:string,sub?:string,icon:Icon,warn?:boolean}){
- return <div className={'bi-metric '+(warn?'bi-warn':'')}><div><span>{label}</span><I size={18}/></div><strong>{value}</strong>{sub&&<small>{sub}</small>}</div>
+const brl=(v:number|null|undefined)=>v==null?'—':v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
+const pct=(v:number|null|undefined)=>v==null?'—':(v*100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%'
+const day=(v:number|null|undefined)=>v==null?'—':v.toLocaleString('pt-BR',{maximumFractionDigits:1})+' dias'
+const fmt=(v:number|null)=>v==null?'':(v*100).toLocaleString('pt-BR',{maximumFractionDigits:6,useGrouping:false})
+const policyInputs=(p:CapitalPolicy)=>({capitalAnnual:fmt(p.capitalAnnual),growthAnnual:fmt(p.growthAnnual),minimumMargin:fmt(p.minimumMargin),cetLimitMonthly:fmt(p.cetLimitMonthly)})
+const parsePolicy=(p:ReturnType<typeof policyInputs>):CapitalPolicy=>Object.fromEntries(Object.entries(p).map(([k,v])=>[k,v.trim()?((parseDecimal(v)??NaN)/100):null])) as CapitalPolicy
+const blank={productionCost:'',cashPurchase:'0',termPurchase:'0',payDays:'30',salePrice:'',entry:'0',receiveDays:'60',cetMonthly:''}
+const demo={productionCost:'85000',cashPurchase:'35000',termPurchase:'36500',payDays:'30',salePrice:'120000',entry:'10000',receiveDays:'90',cetMonthly:'1,8'}
+type Draft=typeof blank
+function Metric({label,value,sub,tone=''}:{label:string;value:string;sub?:string;tone?:string}){return <div className={'cap-metric '+tone}><span>{label}</span><strong>{value}</strong>{sub&&<small>{sub}</small>}</div>}
+function Field({label,value,onChange,placeholder,disabled=false}:{label:string;value:string;onChange:(v:string)=>void;placeholder?:string;disabled?:boolean}){return <label className="cap-field">{label}<input inputMode="decimal" value={value} placeholder={placeholder} onChange={e=>onChange(e.target.value)} disabled={disabled}/></label>}
+function Head({title,sub}:{title:string;sub?:string}){return <header className="ex-panel-head"><div><h2>{title}</h2>{sub&&<p>{sub}</p>}</div></header>}
+function useCapital(db:SupabaseClient,tenant:string,today:string){
+ const [context,setContext]=useState<CapitalContext|null>(null),[policy,setPolicy]=useState<CapitalPolicy|null>(null),[errors,setErrors]=useState<string[]>([]),[loading,setLoading]=useState(true)
+ const refresh=useCallback(async()=>{setLoading(true);try{const r=await loadCapitalContext(db,tenant,today);setContext(r.context);setPolicy(r.policy);setErrors(r.errors)}catch(e){setErrors([String(e)]);setContext(null);setPolicy(null)}finally{setLoading(false)}},[db,tenant,today])
+ useEffect(()=>{void refresh()},[refresh])
+ return {context,policy,errors,loading,refresh}
 }
-function Section({title,note,children}:{title:string,note?:string,children:ReactNode}){
- return <><div className="bi-section-title"><h2>{title}</h2>{note&&<span>{note}</span>}</div>{children}</>
+export function CapitalExecutiveCard({db,tenant,today,titles,onOpen}:{db:SupabaseClient;tenant:string;today:string;titles?:Record<string,unknown>[];onOpen:()=>void}){
+ const {context,policy,errors,loading,refresh}=useCapital(db,tenant,today)
+ useEffect(()=>{const timer=setInterval(()=>void refresh(),30000);return()=>clearInterval(timer)},[refresh])
+ const exposure=titles?capitalExposure(titles,today,policy?.capitalAnnual??null):null
+ return <section className="ex-panel cap-summary"><header className="ex-panel-head"><div><h2>Custo de capital e financiamento</h2><p>Retorno requerido, expansão e exposição financeira</p></div><button className="ex-link" onClick={onOpen}>Simular operação <ChevronRight size={15}/></button></header><div className="cap-metrics four"><Metric label="Crescimento observado" value={pct(context?.growth_annual)} sub={context?'Anualizado · '+context.months+' meses completos':'Faturamento fiscal · sem base'}/><Metric label="Custo de capital anual" value={pct(policy?.capitalAnnual)} sub={policy?.capitalAnnual!=null?'Efetivo mensal: '+pct(monthlyFromAnnual(policy.capitalAnnual)):'Aguardando política aprovada'}/><Metric label="Capital exposto por prazos" value={brl(context?.gap_estimate)} sub="Estimativa por descasamento PMP × PMR"/><Metric label="Teto de CET mensal da política" value={pct(policy?.cetLimitMonthly)} sub="Limite econômico depende de cada OS"/></div><div className="cap-summary-bottom"><span><ArrowDownLeft size={16}/> Custo de oportunidade dos recebíveis: <b>{brl(exposure?.arCost)}</b></span><span><ArrowUpRight size={16}/> Benefício temporal dos pagamentos futuros: <b>{brl(exposure?.apBenefit)}</b></span></div>{errors.length>0&&<p className="cap-note">Fontes de capital indisponíveis: {errors.join(' · ')}</p>}{!loading&&!policy?.capitalAnnual&&policy?.capitalAnnual!==0&&<p className="cap-note">Defina os parâmetros da empresa no simulador; não existe limite universal de juros.</p>}</section>
 }
 
-export function CapitalCostPage({db,tenant,role}:{db:SupabaseClient,tenant:string,role:string}){
- const [asOf,setAsOf]=useState(todayManaus())
- const [data,setData]=useState<CapitalCost|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true)
- const [manual,setManual]=useState(''),[loan,setLoan]=useState(''),[windowMonths,setWindowMonths]=useState('6'),[saving,setSaving]=useState(false),[saved,setSaved]=useState('')
- const [simAmount,setSimAmount]=useState('10000'),[simDays,setSimDays]=useState('30')
- const writable=can(role,'finance',true)
-
- const load=useCallback(async(day:string)=>{
-  setLoading(true);setError('')
-  try{
-   const {data,error}=await db.rpc('get_capital_cost',{p_tenant:tenant,p_as_of:day})
-   if(error)throw error
-   setData(capitalCostSchema.parse(data))
-  }catch(e){setError(err(e));setData(null)}finally{setLoading(false)}
- },[db,tenant])
-
- useEffect(()=>{void load(todayManaus())},[load])
- useEffect(()=>{let alive=true;void (async()=>{
-  const {data}=await db.from('capital_settings').select('manual_monthly_rate,loan_monthly_rate,window_months').eq('tenant_id',tenant).maybeSingle()
-  if(!alive||!data)return
-  const s=capitalSettingsSchema.parse(data);setManual(pctInput(s.manual_monthly_rate));setLoan(pctInput(s.loan_monthly_rate));setWindowMonths(String(s.window_months))
- })();return()=>{alive=false}},[db,tenant])
-
- async function save(e:FormEvent){
-  e.preventDefault();setSaving(true);setSaved('');setError('')
-  try{
-   const payload={tenant_id:tenant,manual_monthly_rate:parsePercent(manual),loan_monthly_rate:parsePercent(loan),window_months:Number(windowMonths)}
-   const {error}=await db.from('capital_settings').upsert(payload,{onConflict:'tenant_id'})
-   if(error)throw error
-   setSaved('Parâmetros salvos.');await load(asOf)
-  }catch(e){setError(err(e))}finally{setSaving(false)}
- }
-
- const g=data?.growth.effective_rate??0
- const simGain=growthGain(Number(simAmount.replace(/\./g,'').replace(',','.'))||0,g,Number(simDays)||0)
- const m=data?.mismatch
-
- return <div className="production-bi">
-  <div className="page-heading"><div><div className="breadcrumb">FINANCEIRO</div><h1>Custo de capital</h1><p>Quanto vale o dinheiro no caixa pela taxa de crescimento da própria empresa, não pela Selic.</p></div></div>
-  <form className="data-card bi-filters" onSubmit={e=>{e.preventDefault();void load(asOf)}}>
-   <label>Data de referência<input type="date" value={asOf} onChange={e=>setAsOf(e.target.value)} required/></label>
-   <button className="primary" disabled={loading}><RefreshCw size={16} className={loading?'bi-spin':''}/> Calcular</button>
-  </form>
-  {error&&<p className="error">{error}</p>}
-  {data&&<>
-   <div className={'notice '+(m?.active&&g>0?'error':'')} role="status"><span>{data.advice}</span></div>
-
-   <Section title="Taxa de crescimento" note={data.growth.source==='manual'?'Taxa informada manualmente':data.growth.source==='automatica'?`Receita dos últimos ${data.window_months} meses x ${data.window_months} anteriores`:'Sem histórico suficiente'}>
-    <div className="bi-kpis">
-     <Metric label="Crescimento ao mês" value={pct(data.growth.monthly_rate)} sub={'Ao ano: '+pct(data.growth.annual_rate,1)} icon={data.growth.negative?TrendingDown:TrendingUp} warn={data.growth.negative||data.growth.monthly_rate===null}/>
-     <Metric label="Receita recente" value={brl(data.growth.revenue_recent)} sub={'Desde '+date(data.window_start)} icon={Banknote}/>
-     <Metric label="Receita anterior" value={brl(data.growth.revenue_previous)} sub={data.growth.automatic_rate===null?'Sem base para cálculo automático':'Taxa apurada: '+pct(data.growth.automatic_rate)} icon={Wallet}/>
-    </div>
-    {data.growth.negative&&<p className="bi-note">A empresa está encolhendo no período: os ganhos e perdas abaixo usam taxa zero.</p>}
-   </Section>
-
-   <Section title="Ganho na compra a prazo" note="Rendimento do dinheiro que fica no caixa até o vencimento">
-    <div className="bi-kpis">
-     <Metric label="Ganho nas compras do período" value={brl(data.purchase_gain.period_gain)} sub="Prazo total de cada título de despesa" icon={PiggyBank}/>
-     <Metric label="Ganho a obter (em aberto)" value={brl(data.purchase_gain.open_gain)} sub="Dias que faltam até o vencimento" icon={Clock3}/>
-     <Metric label="Desconto à vista que empata" value={pct(data.purchase_gain.breakeven_discount)} sub={'No prazo médio de '+days(data.terms.pmp_days)+'. Desconto maior: pague à vista'} icon={Scale}/>
-    </div>
-    {data.purchase_gain.top_payables.length>0&&<section className="data-card bi-panel"><header className="section-head"><h3>Contas a pagar em aberto com maior ganho</h3></header><div className="table-scroll"><table><thead><tr><th>Título</th><th>Vencimento</th><th>Em aberto</th><th>Dias restantes</th><th>Ganho</th><th>Desconto que empata</th></tr></thead><tbody>
-     {data.purchase_gain.top_payables.map(p=><tr key={p.id}><td><b>{p.reference}</b><div className="muted">{p.category}</div></td><td>{date(p.due_on)}</td><td>{brl(p.open_amount)}</td><td>{p.remaining_days}</td><td>{brl(p.gain)}</td><td>{pct(p.breakeven_discount)}</td></tr>)}
-    </tbody></table></div></section>}
-    <section className="data-card bi-panel"><header className="section-head"><h3>Simular uma compra a prazo</h3></header>
-     <div className="bi-filters"><label>Valor (R$)<input inputMode="decimal" value={simAmount} onChange={e=>setSimAmount(e.target.value)}/></label><label>Prazo (dias)<input type="number" min={0} value={simDays} onChange={e=>setSimDays(e.target.value)}/></label><label>Ganho estimado<input readOnly value={brl(simGain)}/></label></div>
-    </section>
-   </Section>
-
-   <Section title="Prazo de pagamento x recebimento" note="Prazo médio ponderado pelo valor dos títulos do período">
-    <div className="bi-kpis">
-     <Metric label="Prazo médio de pagamento" value={days(data.terms.pmp_days)} icon={CalendarClock}/>
-     <Metric label="Prazo médio de recebimento" value={days(data.terms.pmr_days)} icon={CalendarClock}/>
-     <Metric label="Diferença (recebe − paga)" value={days(data.terms.gap_days)} sub={m?.active?'A empresa paga antes de receber':'Fornecedores financiam a operação'} icon={AlertTriangle} warn={Boolean(m?.active)}/>
-    </div>
-    <div className="bi-kpis">
-     <Metric label="A receber a partir de hoje" value={brl(data.balances.receivable_from_today)} sub={'Total em aberto: '+brl(data.balances.receivable_open)} icon={Banknote}/>
-     <Metric label="A pagar a partir de hoje" value={brl(data.balances.payable_from_today)} sub={'Total em aberto: '+brl(data.balances.payable_open)} icon={Wallet} warn={data.balances.payable_below_receivable}/>
-     <Metric label="Pagamentos diários médios" value={brl(data.terms.daily_payables)} icon={Clock3}/>
-    </div>
-   </Section>
-
-   {m?.active&&<Section title="Perda de capital e limite de empréstimo" note="Capital empatado = pagamentos diários × diferença de prazo">
-    <div className="bi-kpis">
-     <Metric label="Capital empatado" value={brl(m.tied_capital)} sub="Dinheiro pago que espera o cliente pagar" icon={Wallet} warn/>
-     <Metric label="Perda de capital por mês" value={brl(m.capital_loss_month)} sub={'Em 12 meses: '+brl(m.capital_loss_year)} icon={TrendingDown} warn/>
-     <Metric label="Prazo máximo do empréstimo" value={days(m.max_loan_days)} sub="Até os recebimentos cobrirem o capital" icon={CalendarClock}/>
-    </div>
-    <div className="bi-kpis">
-     <Metric label="Juros máximos ao mês" value={pct(m.max_loan_monthly_rate)} sub="Acima disso o empréstimo custa mais que o crescimento" icon={Landmark}/>
-     <Metric label="Juros máximos no prazo" value={brl(m.max_interest)} sub="Valor total que ainda empata com o crescimento" icon={Scale}/>
-     <Metric label="Empréstimo informado" value={m.loan_monthly_rate===null?'Não informado':pct(m.loan_monthly_rate)+' ao mês'} sub={m.loan_interest===null?'Informe a taxa nos parâmetros para comparar':'Juros: '+brl(m.loan_interest)+' · Saldo: '+brl(m.loan_advantage)} icon={Landmark} warn={m.loan_advantage!==null&&m.loan_advantage<0}/>
-    </div>
-   </Section>}
-  </>}
-
-  <section className="data-card bi-panel"><header className="section-head"><h3>Parâmetros</h3></header>
-   <form className="bi-filters" onSubmit={save}>
-    <label>Crescimento manual (% ao mês)<input inputMode="decimal" placeholder="Automático" value={manual} onChange={e=>setManual(e.target.value)} disabled={!writable}/></label>
-    <label>Juros do empréstimo (% ao mês)<input inputMode="decimal" placeholder="Opcional" value={loan} onChange={e=>setLoan(e.target.value)} disabled={!writable}/></label>
-    <label>Janela de apuração<select value={windowMonths} onChange={e=>setWindowMonths(e.target.value)} disabled={!writable}>{[3,6,9,12].map(n=><option key={n} value={n}>{n} meses</option>)}</select></label>
-    {writable&&<button className="primary" disabled={saving}>{saving?'Salvando…':'Salvar'}</button>}
-   </form>
-   {saved&&<p className="bi-note">{saved}</p>}
-   <p className="bi-note">Deixe o crescimento manual vazio para usar a taxa apurada pelo faturamento. Com menos de {2*Number(windowMonths)} meses de histórico, informe a taxa manualmente.</p>
-  </section>
+export function CapitalCostPage({db,tenant,role,preview=false,navigate}:{db:SupabaseClient;tenant:string;role:string;preview?:boolean;navigate?:(k:string)=>void}){
+ const today=todayManaus(),{context,policy,errors,loading,refresh}=useCapital(db,tenant,today)
+ const [draftPolicy,setDraftPolicy]=useState(policyInputs(emptyPolicy)),[draft,setDraft]=useState<Draft>(preview?demo:blank),[data,setData]=useState<ExecutiveData|null>(null),[source,setSource]=useState('manual'),[purchaseSource,setPurchaseSource]=useState('manual'),[saving,setSaving]=useState(false),[message,setMessage]=useState(''),[ackNet,setAckNet]=useState(preview)
+ const writable=can(role,'finance',true)&&!preview
+ useEffect(()=>{if(policy)setDraftPolicy(policyInputs(policy))},[policy])
+ const loadData=useCallback(async()=>{try{setData(await loadExecutive(db,tenant,role,{from:shiftDay(today,-89),to:today}))}catch{setData(null)}},[db,tenant,role,today])
+ useEffect(()=>{void loadData();const timer=setInterval(()=>void loadData(),30000);return()=>clearInterval(timer)},[loadData])
+ const currentPolicy=parsePolicy(draftPolicy),policyError=validatePolicy(currentPolicy)
+ const scenario:Scenario=Object.fromEntries(Object.entries(draft).map(([k,v])=>[k,k==='cetMonthly'?(v.trim()?((parseDecimal(v)??NaN)/100):null):(parseDecimal(v)??NaN)])) as Scenario
+ const result=simulateCapital(scenario,currentPolicy),calc='error'in result?null:result
+ const pError='error'in result?result.error:null
+ const src=(k:string)=>data?.sources[k]?.state==='ready'?data.sources[k].rows:undefined
+ const titles=src('finance_balances'),exposure=useMemo(()=>titles?capitalExposure(titles,today,policyError?null:currentPolicy.capitalAnnual):null,[titles,today,currentPolicy.capitalAnnual,policyError])
+ const totals=src('proposal_totals')??[],proposals=latestProposals(src('proposals')??[]).filter(p=>p.status==='rascunho'||p.status==='enviada'||p.status==='aprovada').map((p):ExecRow&{total?:ExecRow}=>({...p,total:totals.find(t=>t.id===p.id)})).filter(p=>p.total?.estimated_cost!=null&&p.total?.proposed_price!=null)
+ const orders=(src('order_metrics')??[]).filter(r=>['planejada','em_execucao','suspensa'].includes(String(r.status))&&Number(r.budget_cost)>0&&Number(r.contract_price)>0)
+ function change(k:keyof Draft,v:string){setDraft(p=>({...p,[k]:v}));if(k==='salePrice')setAckNet(false)}
+ function selectSource(v:string){setSource(v);setPurchaseSource('manual');setAckNet(false);if(v==='manual'){setDraft(preview?demo:blank);setAckNet(preview);return}const [type,id]=v.split(':');const p=proposals.find(x=>String(x.id)===id),o=orders.find(x=>String(x.id)===id);const cost=type==='p'?p?.total?.estimated_cost:o?.budget_cost,price=type==='p'?p?.total?.proposed_price:o?.contract_price;if(cost!=null&&price!=null)setDraft(d=>({...d,productionCost:String(cost),salePrice:String(price),cashPurchase:'0',termPurchase:'0',entry:'0'}))}
+ const purchases=(src('purchase_items')??[]).filter(r=>r.status!=='cancelado'&&r.unit_cost!=null&&r.quantity!=null)
+ function selectPurchase(v:string){setPurchaseSource(v);if(v==='manual')return;const r=purchases.find(x=>String(x.id)===v);if(!r)return;const days=Math.round((Date.parse(String(r.due_on).slice(0,10)+'T00:00:00Z')-Date.parse(today+'T00:00:00Z'))/86400000);setDraft(d=>({...d,cashPurchase:'',termPurchase:String(Math.round(Number(r.quantity)*Number(r.unit_cost)*100)/100),payDays:Number.isFinite(days)?String(Math.max(0,days)):''}));setAckNet(false)}
+ async function save(){if(!writable||!policy||policyError)return;setSaving(true);setMessage('');try{const {error}=await db.from('capital_settings').upsert({tenant_id:tenant,capital_annual_rate:currentPolicy.capitalAnnual,growth_target_annual:currentPolicy.growthAnnual,minimum_margin:currentPolicy.minimumMargin,loan_cet_limit_monthly:currentPolicy.cetLimitMonthly},{onConflict:'tenant_id'});if(error)throw error;setMessage('Política financeira salva para esta empresa.');await refresh()}catch(e){setMessage(e&&typeof e==='object'&&'message'in e?String(e.message):String(e))}finally{setSaving(false)}}
+ const status=calc?.loanAssessment,assessment=!ackNet?'Confirme o preço líquido da venda':status==='dentro'?'CET dentro do limite econômico':status==='acima'?'CET acima do limite':status==='sem_margem'?'Margem e reserva não comportam dívida':status==='sem_ponte'?'Sem ponte de crédito modelável':status==='sem_politica'?'Configure margem e reserva':status==='sem_cet'?'Informe o CET da proposta':'Simulação pendente'
+ const showCalc=ackNet?calc:null
+ return <div className="executive-dashboard capital-page"><header className="ex-heading"><div><div className="ex-overline">Controladoria / Planejamento financeiro</div><h1>Custo de capital</h1><p>Decisão econômica para compras, orçamentos a prazo e financiamento de produção.</p></div><button className="ex-control primary" onClick={()=>{void refresh();void loadData()}} disabled={loading}><RefreshCw size={17}/> Atualizar dados</button></header>
+ {errors.length>0&&<div className="ex-warning"><AlertTriangle size={18}/>{errors.join(' · ')}</div>}
+ <div className="ex-section-caption"><h2>Indicadores da empresa</h2><span>Histórico de meses completos · posição atual dos títulos</span></div>
+ <div className="cap-metrics four"><Metric label="Crescimento observado ao ano" value={pct(context?.growth_annual)} sub={context?'Mensal: '+pct(context.growth_monthly)+' · janela '+context.months+' meses':'Sem base comparável'}/><Metric label="Custo de capital efetivo" value={pct(currentPolicy.capitalAnnual)} sub={currentPolicy.capitalAnnual===null?'Política não informada':pct(monthlyFromAnnual(currentPolicy.capitalAnnual))+' a.m.'}/><Metric label="Prazo médio receber / pagar" value={context?.pmr!=null&&context.pmp!=null?day(context.pmr)+' / '+day(context.pmp):'—'} sub="Vencimento versus emissão, ponderado"/><Metric label="Capital exposto por prazos" value={brl(context?.gap_estimate)} sub="Despesa diária × descasamento positivo"/></div>
+ <section className="ex-panel"><Head title="Política de capital e crescimento" sub="A taxa de crescimento da receita orienta o planejamento, mas não equivale à remuneração do capital."/><div className="cap-fields four"><Field label="Taxa efetiva de capital (% a.a.)" value={draftPolicy.capitalAnnual} onChange={v=>setDraftPolicy(p=>({...p,capitalAnnual:v}))} placeholder="Definir"/><Field label="Meta de crescimento (% a.a.)" value={draftPolicy.growthAnnual} onChange={v=>setDraftPolicy(p=>({...p,growthAnnual:v}))} placeholder="Definir"/><Field label="Margem líquida mínima (%)" value={draftPolicy.minimumMargin} onChange={v=>setDraftPolicy(p=>({...p,minimumMargin:v}))} placeholder="Definir"/><Field label="Teto de CET (% a.m., opcional)" value={draftPolicy.cetLimitMonthly} onChange={v=>setDraftPolicy(p=>({...p,cetLimitMonthly:v}))} placeholder="Sem teto adicional"/></div><div className="cap-policy-foot"><p className="cap-note">Meta de expansão provisionada sobre custo ajustado, proporcional ao ciclo. A taxa de capital é informada pela diretoria; não é WACC calculado automaticamente.</p><div>{context?.growth_annual!=null&&context.growth_annual>=0&&context.growth_annual<=10&&<button className="secondary" onClick={()=>setDraftPolicy(p=>({...p,growthAnnual:fmt(context.growth_annual)}))}>Usar crescimento observado como meta</button>}{writable&&<button className="primary" onClick={()=>void save()} disabled={saving||!!policyError||!policy}>{saving?'Salvando…':'Salvar política'}</button>}</div></div>{preview&&<p className="cap-note">Parâmetros ilustrativos editáveis nesta sessão. Nenhuma gravação na prévia.</p>}{policyError&&<p className="ex-negative">{policyError}</p>}{message&&<p role="status">{message}</p>}</section>
+ <section className="ex-panel"><Head title="Simulador integrado por orçamento / OS" sub="Fluxo incremental a partir de hoje. O custo de compra à vista já deve estar incluído no custo industrial informado."/><label className="cap-field cap-source">Origem do custo e preço<select value={source} onChange={e=>selectSource(e.target.value)}><option value="manual">Simulação manual</option>{proposals.map(p=><option key={String(p.id)} value={'p:'+String(p.id)}>Proposta {String(p.code)} · revisão {String(p.revision)}</option>)}{orders.map(o=><option key={String(o.id)} value={'o:'+String(o.id)}>OS {String(o.code)} · {String(o.title)}</option>)}</select></label>
+ <div className="cap-sim-grid"><div><h3><Calculator size={17}/> Produção e suprimentos</h3><label className="cap-field cap-purchase-source">Referência de compra<select value={purchaseSource} onChange={e=>selectPurchase(e.target.value)}><option value="manual">Cotação manual</option>{purchases.map(p=><option key={String(p.id)} value={String(p.id)}>{String(p.reference)} · {brl(Number(p.quantity)*Number(p.unit_cost))}</option>)}</select></label>{purchaseSource!=='manual'&&<p className="cap-note">Valor do pedido carregado. Informe a cotação à vista equivalente; não simule novamente compras ou títulos já registrados.</p>}<div className="cap-fields two"><Field label="Custo de produção total (R$)" value={draft.productionCost} onChange={v=>change('productionCost',v)}/><Field label="Material à vista incluído (R$)" value={draft.cashPurchase} onChange={v=>change('cashPurchase',v)}/><Field label="Preço do material a prazo (R$)" value={draft.termPurchase} onChange={v=>change('termPurchase',v)}/><Field label="Pagamento fornecedor (dias)" value={draft.payDays} onChange={v=>change('payDays',v)}/></div></div><div><h3><Wallet size={17}/> Comercial e recebimento</h3><div className="cap-fields two"><Field label="Preço líquido de venda (R$)" value={draft.salePrice} onChange={v=>change('salePrice',v)}/><Field label="Entrada do cliente hoje (R$)" value={draft.entry} onChange={v=>change('entry',v)}/><Field label="Prazo do saldo a receber (dias)" value={draft.receiveDays} onChange={v=>change('receiveDays',v)}/><Field label="CET ofertado (% a.m. efetivo)" value={draft.cetMonthly} onChange={v=>change('cetMonthly',v)} placeholder="Opcional"/></div><label className="cap-check"><input type="checkbox" checked={ackNet} onChange={e=>setAckNet(e.target.checked)}/> Confirmei preço líquido de tributos/deduções e custo total restante, sem duplicar valores já contabilizados.</label></div></div>
+ {source!=='manual'&&<p className="cap-note">Custo e preço foram carregados do registro. Ajuste o valor para a parcela ainda não realizada e deduza tributos, despesas, comissões e custos não incluídos; não é uma alteração de orçamento.</p>}
+ {pError&&<div className="ex-warning"><AlertTriangle size={17}/>{pError}</div>}
+ </section>
+ <div className="ex-section-caption"><h2>Resultado econômico da operação</h2><span>Projeção · não gera lançamentos</span></div>
+ <div className="cap-metrics four"><Metric label="Custo industrial ajustado" value={brl(calc?.adjustedCost)} sub="Inclui diferença na compra a prazo"/><Metric label="Custo de capital próprio" value={brl(showCalc?.ownCapitalCost)} sub="Sobre exposição antes do recebimento"/><Metric label="Reserva para crescimento" value={brl(showCalc?.growthReserve)} sub="Provisão de reinvestimento no ciclo"/><Metric label="Preço líquido mínimo sugerido" value={brl(showCalc?.minPrice)} sub="Capital próprio + reserva + margem mínima" tone="highlight"/></div>
+ <div className="ex-grid ex-equal"><section className="ex-panel"><Head title="Compra à vista × a prazo" sub="Valores trazidos a valor presente à taxa da empresa."/><div className="cap-metrics two"><Metric label="Juro implícito mensal" value={pct(calc?.purchase?.impliedMonthly)}/><Metric label="Preço máximo a prazo equivalente" value={brl(calc?.purchase?.maxTerm)}/><Metric label="Valor presente da compra a prazo" value={brl(calc?.purchase?.presentValue)}/><Metric label="Vantagem do prazo (valor presente)" value={brl(calc?.purchase?.advantage)} tone={(calc?.purchase?.advantage??0)<0?'negative':'highlight'}/></div><p className="cap-note">Resultado positivo favorece o prazo sob a taxa informada; negativo favorece à vista economicamente. Liquidez e risco do fornecedor devem ser analisados à parte.</p></section>
+ <section className="ex-panel"><Head title="Limite econômico de empréstimo" sub="Crédito-ponte em uma única liquidação no recebimento da venda."/><div className={'cap-verdict '+(ackNet&&status==='dentro'?'good':ackNet&&(status==='acima'||status==='sem_margem')?'bad':'')}><Landmark size={22}/><b>{assessment}</b></div><div className="cap-metrics two"><Metric label="Principal máximo necessário" value={brl(showCalc?.peak)} sub={showCalc?.fundingDays!=null?'Prazo da ponte: '+day(showCalc.fundingDays):'Sem ponte calculável'}/><Metric label="Teto econômico de CET mensal" value={pct(showCalc?.economicCet)} sub="Preserva margem e reserva de crescimento"/><Metric label="Limite efetivo de CET mensal" value={pct(showCalc?.allowedCet)} sub="Menor entre teto econômico e política" tone="highlight"/><Metric label="Encargos máximos no prazo" value={brl(showCalc?.maxCharge)}/><Metric label="Custo do crédito ofertado" value={brl(showCalc?.loanCost)} sub="CET informado, capitalização equivalente"/><Metric label="Margem após crédito e reserva" value={showCalc?.remainingAfterReserve!=null?pct(showCalc.remainingAfterReserve/scenario.salePrice):'—'}/></div><p className="cap-note">Não é oferta de empréstimo ou aprovação automática. O CET deve incluir juros, tarifas, impostos e encargos. Compare a proposta bancária e o cronograma real.</p></section></div>
+ <section className="ex-panel"><Head title="Impacto em contas a pagar e receber" sub="Saldo atual e adição hipotética após os pagamentos/entradas de hoje."/><div className="cap-metrics four"><Metric label="Contas a receber atuais" value={brl(exposure?.ar)} sub={'Vencidos: '+brl(exposure?.overAR)}/><Metric label="A receber após simulação" value={exposure&&showCalc?brl(exposure.ar+showCalc.receivableIncrement):'—'} sub={'Incremento: '+brl(showCalc?.receivableIncrement)}/><Metric label="Contas a pagar atuais" value={brl(exposure?.ap)} sub={'Vencidos: '+brl(exposure?.overAP)}/><Metric label="A pagar após simulação" value={exposure&&showCalc?brl(exposure.ap+showCalc.payableIncrement):'—'} sub={'Incremento: '+brl(showCalc?.payableIncrement)}/></div><div className="cap-summary-bottom"><span>Impacto temporal de recebíveis <b>{brl(exposure?.arCost)}</b></span><span>Benefício temporal de pagamentos futuros <b>{brl(exposure?.apBenefit)}</b></span></div>{navigate&&<button className="ex-link" onClick={()=>navigate('finance_balances')}>Consultar títulos de origem <ChevronRight size={15}/></button>}</section>
+ <section className="ex-panel"><Head title="Calendário de caixa incremental" sub="Somente a operação simulada, sem saldo bancário inicial ou créditos reais."/><div className="ex-table-wrap"><table><thead><tr><th>Data prevista</th><th>Entradas</th><th>Saídas</th><th>Saldo incremental acumulado</th></tr></thead><tbody>{showCalc?.flows.map(f=><tr key={f.day}><td>{shiftDay(today,f.day).split('-').reverse().join('/')} · D+{f.day}</td><td>{brl(f.in)}</td><td>{brl(f.out)}</td><td className={f.balance<0?'ex-negative':''}>{brl(f.balance)}</td></tr>)}</tbody></table></div>{!showCalc&&<p className="cap-note">Preencha a simulação e confirme o valor líquido para calcular.</p>}<p className="cap-note">Não inclui estoque pré-existente, risco de inadimplência, saldo bancário nem fluxos de outras operações. O pico de caixa é uma necessidade incremental, não uma recomendação de empréstimo.</p></section>
  </div>
 }

@@ -1,0 +1,23 @@
+# Custo de capital e decisões a prazo
+
+Módulo único nas áreas de Visão Executiva, Orçamentos, Suprimentos e Financeiro, condicionado à permissão financeira. Não cria pedidos, títulos, empréstimos ou alterações em propostas. O simulador importa somente custo e preço da última revisão acessível de proposta, orçamento/valor contratado de OS aberta e referência de pedido de compra; o operador confirma valores incrementais, preço líquido e custo completo.
+
+## Política por empresa
+
+- Taxa anual efetiva de capital: parâmetro de diretoria, não inferido de receita; não declarar WACC sem composição de capital e custos de dívida/patrimônio. Em uma futura etapa calcular WACC com dados verificados.
+- Crescimento observado: evolução geométrica mensal de dois blocos de N meses-calendário completos de receitas com referência fiscal e emissão. Anualização composta; não comprova completude do histórico nem retorno de investimento. Não substitui a meta anual.
+- Meta de crescimento: aproximação gerencial para provisionar reinvestimento, configurável e distinta da taxa de capital. Reserva = custo industrial ajustado × ((1 + meta anual)^(dias do ciclo/365) − 1). Deve ser validada com o orçamento de expansão da empresa.
+- Margem mínima sobre venda líquida e teto opcional de CET mensal. Na falta de parâmetros, limites indisponíveis. Sem taxa presumida em produção.
+- Parâmetros persistem em capital_settings, com RLS, auditoria e restrição financeira existentes. A prévia usa parâmetros fictícios, não persistidos. RPC histórica get_capital_cost descontinuada no acesso autenticado: conflacionava crescimento de receita com retorno financeiro. Aplicar migração junto com a nova interface.
+
+## Cálculo por operação
+- C = custo total de produção incluindo material à vista. Ajuste C' = C − preço à vista + preço do fornecedor no prazo, sem duplicar material.
+- Fluxos incrementais: entrada do cliente e custos não correspondentes ao material em D0; pagamento de material no prazo negociado, saldo do cliente na data combinada. Fluxos no mesmo dia compensados. Pico do déficit = maior saldo cumulativo negativo, antes de considerar outras operações ou saldo bancário.
+- Compra a prazo: VP = preço a prazo/(1+taxa anual)^(dias/365); vantagem = preço à vista − VP; teto de preço equivalente = preço à vista × fator. Juro implícito mensal composto calculado pela razão dos valores em 30 dias, quando definido.
+- Venda a prazo: custo de capital próprio aproximado por exposição de cada trecho do calendário multiplicada pela taxa efetiva proporcional ao trecho, sem juros sobre juros entre trechos; reserva de expansão pelo ciclo. Preço líquido mínimo = (C' + encargo estimado antes do recebimento + reserva)/(1 − margem mínima). Arredonda para cima ao centavo.
+- Crédito-ponte simplificado: principal igual ao pico do déficit; duração do primeiro déficit até recebimento da venda, somente se venda cobre custo. Conservador, principal pleno durante todo o prazo. Encargos máximos disponíveis = preço líquido − C' − reserva − margem mínima × preço líquido. Teto de CET mensal = (1+encargos disponíveis/principal)^(30/dias)−1; teto aplicável = menor entre esse teto econômico e teto da política. Não mistura encargos de capital próprio com custo do empréstimo que o substitui. Inviabilidade ou dados insuficientes = não há limite calculável.
+- CET considerado efetivo mensal e abrangente; para contratos com amortização, parcelas, taxas variáveis, IOF e tarifas com datas distintas, utilizar fluxos contratuais completos e comparar valor líquido liberado. Referência: https://www.bcb.gov.br/meubc/faqs/p/cuidados-na-hora-de-contratar-uma-operacao-de-credito
+- Contas a pagar/receber: saldo atual autorizado + apenas novos títulos hipotéticos futuros (fluxos imediatos fora dos saldos); títulos vencidos informados em separado. O impacto temporal dos títulos futuros é valor nominal menos VP, não um ganho realizado. PMP/PMR ponderados por valores de títulos e prazo entre emissão/competência e vencimento, não dias efetivamente liquidados. Exposição aproximada = despesa diária × max(PMR−PMP,0); não inclui ciclo de estoque e não é recomendação de crédito.
+
+## Validação
+Testes de equivalência compra à vista/prazo, conversões, deduplicação de custos, exposição, limite de crédito, inadmissibilidade e ausência de política. Nenhum crédito ou lançamento é aprovado automaticamente. Antes da produção, validar nova migração e fontes no Supabase de homologação, política por diretoria, custos/deduções fiscais, histórico, distribuição de pagamentos/recebimentos e saldo de caixa real. Limite do painel de 5.000 registros por fonte, acima do qual o indicador é indisponível; usar agregações autorizadas no banco para escala.
