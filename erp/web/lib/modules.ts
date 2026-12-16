@@ -3217,6 +3217,11 @@ export const MODULES:Module[] = [
  }
 ]
 MODULES.push(...INTEGRATED_MODULES,{key:'production_bi',label:'BI de produção',scope:'execution',readScope:'execution',fields:[],columns:[],view:true,readonly:true})
+// Structured terms are optional for legacy rows, but no free-text payment terms are guessed.
+const proposalTermModule=MODULES.find(m=>m.key==='proposals')!
+proposalTermModule.fields.push({key:'payment_term_basis',label:'Prazo financeiro contado da',kind:'select',options:['aprovacao','entrega']},{key:'payment_term_days',label:'Dias para receber o saldo',kind:'number'},{key:'payment_advance_rate',label:'Entrada na aprovação (%)',kind:'percent'})
+const purchaseTermModule=MODULES.find(m=>m.key==='purchase_items')!
+purchaseTermModule.fields.push({key:'payment_term_days',label:'Prazo financeiro de pagamento (dias)',kind:'number'},{key:'cash_unit_cost',label:'Cotação unitária à vista (R$)',kind:'money'})
 MODULES.push({key:'capital_cost',label:'Custo de capital',scope:'finance',readScope:'finance',fields:[],columns:[],view:true,readonly:true})
 const purchaseModule=MODULES.find(m=>m.key==='purchase_items')!
 purchaseModule.fields.find(f=>f.key==='supplier_id')!.required=false
@@ -3443,3 +3448,4 @@ export const byKey=(key:string)=>MODULES.find(m=>m.key===key)!
 export function can(role:string,scope:string,write=false){const rules=ROLES[role]??[];return rules.includes('*')||rules.includes(scope+':w')||(!write&&rules.includes(scope+':r'))}
 export const readable=(role:string,m:Module)=>m.scope==='admin'?['admin','diretor'].includes(role):m.key==='documents'||m.key==='ai_runs'||can(role,m.readScope)||can(role,m.scope,true)
 export const writable=(role:string,m:Module)=>!m.readonly&&(m.key==='documents'?true:can(role,m.scope,true))
+
