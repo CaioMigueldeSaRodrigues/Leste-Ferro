@@ -1,6 +1,6 @@
 /** A scenario is not a posting or a credit approval. All rates are effective fractions. */
 export type CapitalPolicy={capitalAnnual:number|null;growthAnnual:number|null;minimumMargin:number|null;cetLimitMonthly:number|null}
-export type Scenario={productionCost:number;cashPurchase:number;termPurchase:number;payDays:number;salePrice:number;entry:number;receiveDays:number;cetMonthly:number|null}
+export type Scenario={productionCost:number;operatingCost?:number;cashPurchase:number;termPurchase:number;payDays:number;salePrice:number;entry:number;receiveDays:number;cetMonthly:number|null}
 export type Flow={day:number;in:number;out:number;balance:number}
 export const cents=(v:number)=>Math.round((v+Number.EPSILON)*100)/100
 export const periodRate=(annual:number,days:number)=>Math.expm1(Math.log1p(annual)*days/365)
@@ -29,15 +29,16 @@ export function purchaseComparison(cash:number,term:number,days:number,annual:nu
 function flowsFor(s:Scenario,price=s.salePrice):Flow[]{
  const rows=new Map<number,{in:number;out:number}>()
  function add(day:number,inc:number,out:number){const old=rows.get(day)??{in:0,out:0};rows.set(day,{in:old.in+inc,out:old.out+out})}
- add(0,s.entry,s.productionCost-s.cashPurchase)
+ add(0,s.entry,s.productionCost-s.cashPurchase+(s.operatingCost??0))
  add(s.payDays,0,s.termPurchase)
  add(s.receiveDays,price-s.entry,0)
  let balance=0;return [...rows].sort(([a],[b])=>a-b).map(([day,f])=>({day,...f,balance:balance=cents(balance+f.in-f.out)}))
 }
 export function simulateCapital(s:Scenario,p:CapitalPolicy){
  const problem=validatePolicy(p);if(problem)return {error:problem} as const
- if(![s.productionCost,s.cashPurchase,s.termPurchase,s.salePrice,s.entry].every(v=>valid(v,0,1e12))||s.productionCost<=0||s.salePrice<=0||s.cashPurchase>s.productionCost||s.entry>s.salePrice||(!s.cashPurchase&&s.termPurchase>0)||!Number.isInteger(s.payDays)||!Number.isInteger(s.receiveDays)||!valid(s.payDays,0,730)||!valid(s.receiveDays,0,730)||(s.cetMonthly!==null&&!valid(s.cetMonthly,0,1)))return {error:'Informe valores válidos. O material à vista deve estar incluído no custo de produção; entrada não pode superar o preço; prazos inteiros de 0 a 730 dias.'} as const
- const adjustedCost=cents(s.productionCost-s.cashPurchase+s.termPurchase)
+ if(![s.productionCost,s.cashPurchase,s.termPurchase,s.salePrice,s.entry].every(v=>valid(v,0,1e12))||s.productionCost<=0||s.salePrice<=0||s.cashPurchase>s.productionCost||s.entry>s.salePrice||(!s.cashPurchase&&s.termPurchase>0)||!Number.isInteger(s.payDays)||!Number.isInteger(s.receiveDays)||!valid(s.payDays,0,730)||!valid(s.receiveDays,0,730)||(s.cetMonthly!==null&&!valid(s.cetMonthly,0,1))||!valid(s.operatingCost??0,0,1e12))return {error:'Informe valores válidos. O material à vista deve estar incluído no custo de produção; entrada não pode superar o preço; prazos inteiros de 0 a 730 dias.'} as const
+ // Custo total da operação: produção (com material a prazo no lugar do à vista) + custo operacional atribuído.
+ const adjustedCost=cents(s.productionCost-s.cashPurchase+s.termPurchase+(s.operatingCost??0))
  const horizon=Math.max(s.receiveDays,s.payDays),flows=flowsFor(s)
  const peak=Math.max(0,...flows.map(f=>-f.balance))
  const deficitStart=flows.find(f=>f.balance<0)?.day??null

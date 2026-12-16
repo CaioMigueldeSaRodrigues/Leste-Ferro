@@ -200,18 +200,22 @@ try {
   await reject("select get_production_bi($1,current_date-366,current_date)",[tenant])
  })
  await check('custo de capital pela taxa de crescimento, política da diretoria e permissões',async()=>{
-  // Faturamento fiscal: 1000 há 8 meses e 2000 há 2 meses (meses completos) => crescimento anual (2^(1/6))^12-1 = 300%.
+  // Faturamento fiscal 1000 (há 8 meses) e 2000 (há 2 meses); custo operacional 400 e 200 => resultado líquido 600 -> 1800.
+  // Crescimento líquido mensal 3^(1/6)-1, anual 800%; crescimento bruto do faturamento seria 300%.
   await sql("insert into financial_titles(tenant_id,partner_id,kind,reference,category,competence_on,issued_on,due_on,amount,fiscal_reference) values($1,$2,'receita','CC-R0','Serviço',(date_trunc('month',current_date)-interval '8 months')::date,(date_trunc('month',current_date)-interval '8 months')::date,(date_trunc('month',current_date)-interval '7 months')::date,1000,'NF-CC-0'),($1,$2,'receita','CC-R1','Serviço',(date_trunc('month',current_date)-interval '2 months')::date,(date_trunc('month',current_date)-interval '2 months')::date,(date_trunc('month',current_date)-interval '1 month')::date,2000,'NF-CC-1')",[tenant,customer])
+  await sql("insert into financial_titles(tenant_id,partner_id,kind,reference,category,competence_on,issued_on,due_on,amount) values($1,$2,'despesa','CC-D0','Operacional',(date_trunc('month',current_date)-interval '8 months')::date,(date_trunc('month',current_date)-interval '8 months')::date,(date_trunc('month',current_date)-interval '7 months')::date,400),($1,$2,'despesa','CC-D1','Operacional',(date_trunc('month',current_date)-interval '2 months')::date,(date_trunc('month',current_date)-interval '2 months')::date,(date_trunc('month',current_date)-interval '1 month')::date,200)",[tenant,customer])
   const near=(a,b,tol=1e-6)=>assert.ok(Math.abs(Number(a)-b)<=tol,`${a} ≠ ${b}`)
   const g=await scalar('select get_capital_rate($1)',[tenant])
-  assert.equal(g.source,'crescimento');near(g.annual_rate,3);near(g.monthly_rate,Math.pow(2,1/6)-1)
-  near(await scalar('select get_capital_reference($1)',[tenant]),3)
-  const ctx=await scalar('select get_capital_context($1)',[tenant]);near(ctx.growth_annual,g.growth_annual)
+  assert.equal(g.source,'crescimento');near(g.annual_rate,8);near(g.monthly_rate,Math.pow(3,1/6)-1)
+  near(g.net.net_prior,600);near(g.net.net_recent,1800);near(g.net.operating_cost_recent,200)
+  near(await scalar('select get_capital_reference($1)',[tenant]),8)
+  const ctx=await scalar('select get_capital_context($1)',[tenant]);near(ctx.growth_annual,3)
   // Taxa da diretoria substitui o crescimento; vazia volta a usar o crescimento.
   await sql('insert into capital_settings(tenant_id,capital_annual_rate) values($1,.18) on conflict(tenant_id) do update set capital_annual_rate=.18',[tenant])
-  const p=await scalar('select get_capital_rate($1)',[tenant]);assert.equal(p.source,'politica');near(p.annual_rate,.18);near(p.growth_annual,3)
+  const p=await scalar('select get_capital_rate($1)',[tenant]);assert.equal(p.source,'politica');near(p.annual_rate,.18);near(p.growth_annual,8)
   await sql('update capital_settings set capital_annual_rate=null where tenant_id=$1',[tenant])
-  near(await scalar('select get_capital_reference($1)',[tenant]),3)
+  near(await scalar('select get_capital_reference($1)',[tenant]),8)
+  await reject('select private.capital_net_growth($1,current_date)',[tenant])
   // Função legada e helper interno não são acessíveis; operador e outra empresa bloqueados.
   await reject('select get_capital_cost($1,current_date)',[tenant])
   await reject('select private.capital_growth_annual($1,current_date)',[tenant])

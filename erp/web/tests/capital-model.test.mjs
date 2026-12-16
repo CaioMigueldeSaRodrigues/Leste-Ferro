@@ -41,3 +41,8 @@ test('capital rate defaults to observed growth; directors policy overrides; nega
  // Growth-based rate drives the operation: own capital cost on production cost and the loan ceiling.
  const r=m.simulateCapital(scenario,{...policy,capitalAnnual:g.rate});assert.ok(r.ownCapitalCost>0);assert.ok(r.allowedCet>0)
 })
+test('operating cost joins production cost: raises total cost, cash need and minimum price',()=>{
+ const base=m.simulateCapital(scenario,policy),op=m.simulateCapital({...scenario,operatingCost:6000},policy)
+ assert.equal(op.adjustedCost,base.adjustedCost+6000);assert.equal(op.peak,base.peak+6000);assert.ok(op.minPrice>base.minPrice);assert.ok(op.ownCapitalCost>base.ownCapitalCost)
+ assert.ok(m.simulateCapital({...scenario,operatingCost:-1},policy).error)
+})
