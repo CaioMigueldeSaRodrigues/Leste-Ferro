@@ -1,0 +1,24 @@
+# Never commit credentials, local data, operational spreadsheets, photos, or builds.
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules/
+**/.next/
+**/tsconfig.tsbuildinfo
+**/supabase/.temp/
+**/.gradle/
+**/local.properties
+**/build/
+**/*.jks
+**/*.keystore
+**/*.apk
+**/*.aab
+**/*.db
+**/*.sqlite
+**/*.log
+**/.DS_Store
+
+web/AGENTS.md

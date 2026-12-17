@@ -1,0 +1,96 @@
+name: ERP CI
+on:
+  pull_request:
+    paths: ['erp/**','.github/workflows/erp-ci.yml']
+  push:
+    branches: ['erp/**','main']
+    paths: ['erp/**','.github/workflows/erp-ci.yml']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: erp/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: erp/web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+  preview:
+    # Prévia estática do ERP (modo demonstração, sem banco e sem dados) para apresentação ao cliente.
+    runs-on: ubuntu-latest
+    needs: web
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: erp/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: erp/web/package-lock.json
+      - run: npm ci
+      - run: bash scripts/build-preview.sh
+      - name: Publicar o build da prévia (somente código, sem dados) no branch previa-build
+        # Autorizado pelo proprietário em 17/12/2026, com prazo: o branch é apagado em 24/12/2026.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd preview-out
+          git init -q -b previa-build
+          git add -A
+          git -c user.name="erp-ci" -c user.email="erp-ci@users.noreply.github.com" commit -qm "Prévia do ERP a partir de ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" previa-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: erp-previa
+          path: erp/web/preview-out
+          retention-days: 7
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: erp/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android SDK from hosted runner
+        shell: bash
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          fi
+          test -n "$SDKMANAGER"
+          test -x "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          status=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$status" -eq 0
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: campo-debug-sem-credenciais
+          path: erp/android/app/build/outputs/apk/debug/app-debug.apk
