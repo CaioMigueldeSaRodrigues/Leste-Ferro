@@ -26,6 +26,28 @@ jobs:
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+  preview:
+    # Prévia estática do ERP (modo demonstração, sem banco e sem dados) para apresentação ao cliente.
+    runs-on: ubuntu-latest
+    needs: web
+    if: github.event_name == 'push'
+    defaults:
+      run:
+        working-directory: erp/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: erp/web/package-lock.json
+      - run: npm ci
+      - run: bash scripts/build-preview.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: erp-previa
+          path: erp/web/preview-out
+          retention-days: 7
   android:
     runs-on: ubuntu-latest
     defaults:
