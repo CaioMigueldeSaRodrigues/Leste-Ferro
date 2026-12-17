@@ -54,17 +54,59 @@ export function aggregate(rs:ExtractRow[],key:(r:ExtractRow)=>string){const m=ne
 export function computeExtract(s:FinancialExtract){
  const settled=s.rows.filter(isSettled),open=openTitles(s),ar=open.filter(r=>r.type==='Receita'),ap=open.filter(r=>r.type==='Despesa'),sales=settled.filter(r=>r.origin==='Venda'&&r.type==='Receita'),purchases=settled.filter(r=>r.origin==='Compra'&&r.type==='Despesa'),operational=settled.filter(r=>r.origin!=='Transferência'),receipts=operational.filter(r=>r.type==='Receita'),payments=operational.filter(r=>r.type==='Despesa')
  const start=cents(s.rows[0].balance-s.rows[0].amount),balance=cents(start+sum(settled)),last=settled.at(-1),dueAR=sum(ar),dueAP=-sum(ap),projected=cents(balance+dueAR-dueAP),categories=new Map<string,{name:string;amount:number;lines:number[]}>()
- for(const r of payments)for(const c of r.categories){const e=categories.get(c.name)??{name:c.name,amount:0,lines:[]};e.amount+=Math.abs(c.amount);e.lines.push(r.line);categories.set(c.name,e)}
- const costs=[...categories.values()].map(x=>({...x,amount:cents(x.amount)})).sort((a,b)=>b.amount-a.amount);const cheque=costs.find(c=>norm(c.name)==='juros cheque especial'),otherInterest=costs.find(c=>norm(c.name)==='juros')
+ // Soma com sinal: rateios positivos (ex.: descontos obtidos) reduzem a saída, não entram como custo.
+ for(const r of payments)for(const c of r.categories){const e=categories.get(c.name)??{name:c.name,amount:0,lines:[]};e.amount-=c.amount;e.lines.push(r.line);categories.set(c.name,e)}
+ const costs=[...categories.values()].map(x=>({...x,amount:cents(x.amount)})).filter(x=>x.amount>0).sort((a,b)=>b.amount-a.amount);const cheque=costs.find(c=>norm(c.name)==='juros cheque especial'),otherInterest=costs.find(c=>norm(c.name)==='juros')
  const months=[...new Set(s.rows.map(r=>r.date.slice(0,7)))].sort().map(month=>{const f=(r:ExtractRow)=>r.date.startsWith(month);return {month,sales:sum(sales.filter(f)),in:sum(receipts.filter(f)),out:-sum(payments.filter(f)),ar:sum(ar.filter(f)),ap:-sum(ap.filter(f))}})
  return {settled,open,ar,ap,sales,purchases,receipts,payments,balance,start,last,projected,dueAR,dueAP,overAR:sum(ar.filter(r=>r.status==='Atrasado')),overAP:-sum(ap.filter(r=>r.status==='Atrasado')),costs,cheque,otherInterest,months,clients:aggregate(sales,r=>r.party),vendors:aggregate(purchases,r=>r.party),catalog:aggregate(sales,r=>r.categories[0]?.name??''),reconciling:cents(balance-(last?.balance??balance))}
 }
+// ---------- Giro líquido (decisão do proprietário) ----------
+// Taxa de capital = lucro líquido médio ÷ custo operacional médio, ao mês (premissa: giro mensal).
+// Classificação pelo plano de categorias Conta Azul da Leste Ferro; o que não está listado é receita ou custo operacional.
+export const TURNOVER_CLASSES={
+ transferencia:['Transferência de Entrada','Transferência de Saída'],
+ financiamento:['Receita - Empréstimo de Sócios','Receita - Empréstimo de Bancos','Amortização - Empréstimos de Sócios','Amortização - Empréstimos de Bancos','Amortização - Empréstimos de Outras Instituições'],
+ distribuicao:['Antecipação de Lucros','Despesas Pessoais dos Sócios'],
+ ajuste:['Receitas a Identificar','Despesas não operacionais','Outras saídas não gerenciais'],
+ investimento:['Máquinas, Equipamentos e Instalações Industriais','Móveis, Utensílios e Instalações Administrativos'],
+ financeiro:['Juros Cheque Especial','Juros','IOF','Rendimentos de Aplicações'],
+} as const
+export type TurnoverClass=keyof typeof TURNOVER_CLASSES|'receita'|'custo'
+const classIndex=new Map<string,TurnoverClass>(Object.entries(TURNOVER_CLASSES).flatMap(([k,names])=>names.map(n=>[norm(n),k as TurnoverClass] as [string,TurnoverClass])))
+export const classifyCategory=(name:string,type:ExtractRow['type']):TurnoverClass=>classIndex.get(norm(name))??(type==='Receita'?'receita':'custo')
+export type TurnoverMonth={month:string;revenue:number;cost:number;operating:number;financial:number;net:number;rate:number|null;investment:number;financing:number;distribution:number;adjustment:number}
+export type TurnoverWindow={months:number;from:string;to:string;revenue:number;cost:number;operating:number;financial:number;net:number;avgProfit:number;avgCost:number;rate:number|null;annual:number|null;operatingRate:number|null}
+function turnoverWindow(ms:TurnoverMonth[]):TurnoverWindow|null{
+ if(!ms.length)return null
+ const t=(k:keyof TurnoverMonth)=>cents(ms.reduce((a,m)=>a+(m[k] as number),0)),revenue=t('revenue'),cost=t('cost'),financial=t('financial'),operating=cents(revenue-cost),net=cents(operating+financial)
+ const rate=cost>0&&net>0?net/cost:null
+ return {months:ms.length,from:ms[0].month,to:ms.at(-1)!.month,revenue,cost,operating,financial,net,avgProfit:cents(net/ms.length),avgCost:cents(cost/ms.length),rate,annual:rate===null?null:Math.pow(1+rate,12)-1,operatingRate:cost>0?operating/cost:null}
+}
+/** Lançamentos liquidados (Conciliado/Quitado) por mês de movimento, somente meses completos (antes do mês de asOf). */
+export function computeTurnover(s:FinancialExtract,asOf:string,recent=6){
+ const current=asOf.slice(0,7),by=new Map<string,TurnoverMonth>()
+ for(const r of s.rows){
+  if(!['Conciliado','Quitado'].includes(r.status))continue
+  const month=r.date.slice(0,7);if(month>=current)continue
+  const m=by.get(month)??{month,revenue:0,cost:0,operating:0,financial:0,net:0,rate:null,investment:0,financing:0,distribution:0,adjustment:0}
+  const parts=r.categories.length?r.categories:[{name:'',amount:r.amount}]
+  for(const c of parts){
+   const k=classifyCategory(c.name,r.type)
+   if(k==='receita')m.revenue+=c.amount;else if(k==='custo')m.cost-=c.amount;else if(k==='financeiro')m.financial+=c.amount
+   else if(k==='investimento')m.investment-=c.amount;else if(k==='financiamento')m.financing+=c.amount;else if(k==='distribuicao')m.distribution-=c.amount;else if(k==='ajuste')m.adjustment+=c.amount
+  }
+  by.set(month,m)
+ }
+ const months=[...by.values()].sort((a,b)=>a.month.localeCompare(b.month)).map(m=>{const revenue=cents(m.revenue),cost=cents(m.cost),financial=cents(m.financial),operating=cents(revenue-cost),net=cents(operating+financial);return {...m,revenue,cost,financial,operating,net,investment:cents(m.investment),financing:cents(m.financing),distribution:cents(m.distribution),adjustment:cents(m.adjustment),rate:cost>0?net/cost:null}})
+ return {months,period:turnoverWindow(months),recent:turnoverWindow(months.slice(-recent)),lossMonths:months.filter(m=>m.net<0).map(m=>m.month)}
+}
 export function impactOnTitle(r:ExtractRow,asOf:string,rate:number|null){if(rate===null||!Number.isFinite(rate)||rate<0||rate>1)return null;const maturity=r.due??r.date,days=Math.round((Date.parse(maturity)-Date.parse(asOf))/86400000);if(days<0)return null;const nominal=Math.abs(r.amount),pv=nominal/Math.pow(1+rate,days/30),impact=(nominal-pv)*(r.type==='Receita'?-1:1);return {days,pv:cents(pv),impact:cents(impact),pct:nominal?100*impact/nominal:0}}
 export type Evidence={text:string;lines:number[]}
-export function respondToExtract(s:FinancialExtract,question:string):{answer:string;evidence:Evidence[]}{
+export function respondToExtract(s:FinancialExtract,question:string,asOf=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Manaus',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())):{answer:string;evidence:Evidence[]}{
  const d=computeExtract(s),q=norm(question),all=(rows:ExtractRow[])=>rows.map(r=>r.line),e=(text:string,rows:ExtractRow[]):Evidence=>({text,lines:all(rows)}),src=s.filename
  const summary=()=>({answer:`Último saldo realizado: ${money(d.balance)} (${d.last?dateBR(d.last.date):'sem data'}). Recebíveis: ${money(d.dueAR)}; obrigações: ${money(d.dueAP)}; saldo projetado com todos os títulos, inclusive atrasados: ${money(d.projected)}. Não inclui lançamentos futuros ausentes nem encargos estimados.`,evidence:[e('Movimentos liquidados e conciliados',d.settled),e('Títulos em aberto e atrasados',d.open)]})
- if(/juros|capital|financiamento|emprestimo|cheque especial/.test(q))return {answer:`Juros de cheque especial categorizados: ${money(d.cheque?.amount??0)}; categoria Juros: ${money(d.otherInterest?.amount??0)}. São despesas históricas, não uma taxa mensal observada. O extrato não contém saldo diário do crédito contratado, CET, custo de capital próprio ou taxa de crescimento comparável; por isso não calculo taxa limite automática. Defina uma taxa de referência aprovada para simular prazos.`,evidence:[{text:'Categoria Juros Cheque Especial',lines:d.cheque?.lines??[]},{text:'Categoria Juros',lines:d.otherInterest?.lines??[]}]}
+ if(/juros|capital|financiamento|emprestimo|cheque especial|giro|limite/.test(q)){const t=computeTurnover(s,asOf).period,pc=(x:number)=>(x*100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%'
+  return {answer:`Juros de cheque especial pagos: ${money(d.cheque?.amount??0)}; categoria Juros: ${money(d.otherInterest?.amount??0)}. `+(t&&t.rate!==null?`Giro líquido ${t.from.split('-').reverse().join('/')} a ${t.to.split('-').reverse().join('/')}: lucro líquido ${money(t.net)} sobre custo operacional ${money(t.cost)}, ou ${pc(t.rate)} ao mês. Pela política do proprietário, este é o limite de juros mensais para empréstimo: acima dele o crédito custa mais do que o dinheiro rende na operação. Premissa de giro mensal; investimentos, empréstimos, transferências e ajustes não entram no lucro.`:'Sem lucro líquido positivo nos meses completos do extrato: não há limite de juros pelo giro; defina uma taxa aprovada.'),evidence:[{text:'Categoria Juros Cheque Especial',lines:d.cheque?.lines??[]},{text:'Categoria Juros',lines:d.otherInterest?.lines??[]}]}}
  if(/atrasad|vencid/.test(q))return {answer:`Recebíveis classificados como atrasados na exportação: ${money(d.overAR)}. Obrigações atrasadas: ${money(d.overAP)}. A situação é a informada no arquivo, não uma atualização bancária em tempo real.`,evidence:[e('Títulos atrasados',d.open.filter(r=>r.status==='Atrasado'))]}
  if(/cliente|prospecc|venda|receita|catalogo/.test(q))return {answer:`Recebimentos classificados como venda: ${money(sum(d.sales))}. Principais clientes históricos: ${d.clients.slice(0,5).map(c=>c.name+': '+money(c.amount)).join('; ')}. Estes são recebimentos, não faturamento contábil ou novos leads.`,evidence:d.clients.slice(0,5).map(c=>({text:c.name,lines:c.lines}))}
  if(/fornecedor|compra|insumo|materia|aço/.test(q))return {answer:`Compras pagas: ${money(-sum(d.purchases))}. Principais fornecedores: ${d.vendors.slice(0,5).map(c=>c.name+': '+money(c.amount)).join('; ')}. O extrato não contém quantidades, itens fiscais nem consumo por OS.`,evidence:d.vendors.slice(0,5).map(c=>({text:c.name,lines:c.lines}))}

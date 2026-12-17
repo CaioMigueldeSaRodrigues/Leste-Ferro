@@ -12,3 +12,8 @@ PostgreSQL local/self-hosted em SSD, migração de staging com identificadores e
 
 ## Persistência opcional no servidor próprio (código preparado)
 A migração financeira de staging cria snapshots imutáveis, deduplicados por SHA-256 das linhas, isolados por empresa e restritos à diretoria via RLS. A aplicação autenticada pode salvar ou carregar explicitamente o snapshot no PostgreSQL próprio; o endpoint de consulta usa o JWT do usuário, o mesmo snapshot e registra fontes em ai_runs. A prévia privada não usa esses endpoints: permanece exclusivamente em memória. Banco, migração e endpoints ainda precisam ser homologados no servidor Leste Ferro.
+
+## Giro líquido e auditoria (17/12/2026)
+- Giro líquido = lucro líquido ÷ custo operacional, ao mês, em meses completos de movimentos Conciliado/Quitado, somando os rateios de categoria com sinal. Fora do lucro: transferências, empréstimos (entradas e amortizações), antecipação de lucros, despesas pessoais dos sócios, investimentos em máquinas e móveis e ajustes (Receitas a Identificar, Despesas não operacionais, Outras saídas não gerenciais). Juros, IOF e rendimentos entram como resultado financeiro. Lista em `TURNOVER_CLASSES`.
+- A taxa vazia nas telas do extrato usa o giro líquido; é também o limite de juros para empréstimo informado pelo Ferraz.
+- Auditoria com o extrato real (4.437 linhas): saldo realizado, títulos em aberto e atrasados, saldo projetado, vendas, compras, recebimentos, pagamentos e as 12 linhas do fluxo mensal conferem com recálculo independente. Corrigido: o ranking de categorias somava rateios em valor absoluto, contando descontos obtidos (R$ 66.324,83) como despesa.
