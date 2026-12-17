@@ -3,6 +3,8 @@ export type ExtractRow={line:number,date:string,due:string|null,competence:strin
 export type FinancialExtract={version:1,filename:string,rows:ExtractRow[]}
 const cents=(n:number)=>Math.round((n+Number.EPSILON)*100)/100
 export const money=(n:number)=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
+// Saídas como valor positivo, sem "-0" (que aparece como −R$ 0,00).
+const pos=(n:number)=>n===0?0:-n
 export const sum=(rs:ExtractRow[],f=(r:ExtractRow)=>r.amount)=>cents(rs.reduce((s,r)=>s+f(r),0))
 export const norm=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
 export const isSettled=(r:ExtractRow)=>['Conciliado','Quitado','Transferido'].includes(r.status)
@@ -57,7 +59,7 @@ export function computeExtract(s:FinancialExtract){
  // Soma com sinal: rateios positivos (ex.: descontos obtidos) reduzem a saída, não entram como custo.
  for(const r of payments)for(const c of r.categories){const e=categories.get(c.name)??{name:c.name,amount:0,lines:[]};e.amount-=c.amount;e.lines.push(r.line);categories.set(c.name,e)}
  const costs=[...categories.values()].map(x=>({...x,amount:cents(x.amount)})).filter(x=>x.amount>0).sort((a,b)=>b.amount-a.amount);const cheque=costs.find(c=>norm(c.name)==='juros cheque especial'),otherInterest=costs.find(c=>norm(c.name)==='juros')
- const months=[...new Set(s.rows.map(r=>r.date.slice(0,7)))].sort().map(month=>{const f=(r:ExtractRow)=>r.date.startsWith(month);return {month,sales:sum(sales.filter(f)),in:sum(receipts.filter(f)),out:-sum(payments.filter(f)),ar:sum(ar.filter(f)),ap:-sum(ap.filter(f))}})
+ const months=[...new Set(s.rows.map(r=>r.date.slice(0,7)))].sort().map(month=>{const f=(r:ExtractRow)=>r.date.startsWith(month);return {month,sales:sum(sales.filter(f)),in:sum(receipts.filter(f)),out:pos(sum(payments.filter(f))),ar:sum(ar.filter(f)),ap:pos(sum(ap.filter(f)))}})
  return {settled,open,ar,ap,sales,purchases,receipts,payments,balance,start,last,projected,dueAR,dueAP,overAR:sum(ar.filter(r=>r.status==='Atrasado')),overAP:-sum(ap.filter(r=>r.status==='Atrasado')),costs,cheque,otherInterest,months,clients:aggregate(sales,r=>r.party),vendors:aggregate(purchases,r=>r.party),catalog:aggregate(sales,r=>r.categories[0]?.name??''),reconciling:cents(balance-(last?.balance??balance))}
 }
 // ---------- Giro líquido (decisão do proprietário) ----------
