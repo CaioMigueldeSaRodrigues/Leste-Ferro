@@ -45,16 +45,11 @@ jobs:
           cache-dependency-path: erp/web/package-lock.json
       - run: npm ci
       - run: bash scripts/build-preview.sh
-      - name: Publicar o build da prévia (somente código, sem dados) no branch previa-build
-        # Autorizado pelo proprietário em 17/12/2026, com prazo: o branch é apagado em 24/12/2026.
+      - name: Remover o branch previa-build (prazo da prévia venceu em 24/12/2026)
+        # Passo temporário: será retirado no próximo commit, junto com a permissão de escrita.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd preview-out
-          git init -q -b previa-build
-          git add -A
-          git -c user.name="erp-ci" -c user.email="erp-ci@users.noreply.github.com" commit -qm "Prévia do ERP a partir de ${GITHUB_SHA::7}"
-          git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" previa-build
+        run: git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" --delete previa-build || true
       - uses: actions/upload-artifact@v4
         with:
           name: erp-previa
